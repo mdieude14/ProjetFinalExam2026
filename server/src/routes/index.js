@@ -1,6 +1,9 @@
 import { Router } from 'express';
 import mongoose from 'mongoose';
 
+import { serviceAutorise } from '../middlewares/service.middleware.js';
+import { verifierSmtp } from '../services/mail.service.js';
+
 import authRoutes from './auth.routes.js';
 import userRoutes from './user.routes.js';
 import adminRoutes from './admin.routes.js';
@@ -37,6 +40,81 @@ router.get('/health', (req, res) => {
     horodatage: new Date().toISOString(),
     base: etatsMongo[mongoose.connection.readyState] || 'inconnu',
   });
+});
+
+/**
+ * ===========================================================================
+ *  SANTÉ DE L'ENVOI DE COURRIELS — GET /api/health/envoi
+ * ===========================================================================
+ *
+ * Réservé à la surveillance. Protégé par la clé de service, donc par l'en-tête
+ * `x-service-key` : sans elle, 401.
+ *
+ * POURQUOI CETTE ROUTE EXISTE.
+ *
+ * Le jeton Gmail expire, et jusqu'ici la panne se découvrait au moment où un
+ * bouton échouait. Mesuré : **144 échecs en vingt-quatre heures** sans que
+ * personne soit averti. Une sonde interrogeable permet de prévenir AVANT que
+ * quelqu'un clique.
+ *
+ * TROIS DÉCISIONS, ET CHACUNE A SA RAISON :
+ *
+ *   1. ELLE REND 200 MÊME QUAND L'ENVOI EST EN PANNE, le verdict étant dans le
+ *      corps. Un 503 confondrait deux choses différentes : « le contrôle a eu
+ *      lieu et dit KO » et « le contrôle lui-même est injoignable ». Le second
+ *      cas est une panne de serveur, pas une panne d'envoi, et il ne se soigne
+ *      pas pareil.
+ *
+ *   2. LE MOTIF EST UN CODE COURT, JAMAIS LE MESSAGE BRUT. Le message de
+ *      l'erreur peut porter des détails d'infrastructure ; un code suffit pour
+ *      agir et ne peut rien divulguer.
+ *
+ *   3. LE RÉSULTAT EST GARDÉ SOIXANTE SECONDES. `verifierSmtp()` ouvre une
+ *      vraie session authentifiée chez Google. Sans ce cache, qui détient la
+ *      clé de service pourrait faire limiter le compte en interrogeant la
+ *      sonde en boucle — une panne provoquée par l'outil censé la détecter.
+ *
+ * ELLE N'ENVOIE AUCUN COURRIEL : `verifierSmtp()` s'authentifie puis raccroche.
+ */
+
+/**
+ * Traduit un message d'erreur en code court, sans rien en divulguer.
+ *
+ * EXPORTÉE POUR ÊTRE TESTÉE, comme `verdictEnvoi()` l'a été avant elle : c'est
+ * une fonction pure, et la tester par la route exigerait de casser le jeton
+ * pour chaque cas. Sept branches, sept assertions, aucun appel réseau.
+ */
+export function motifCourt(raison) {
+  const r = String(raison ?? '');
+  if (/aucune authentification/i.test(r)) return 'non_configure';
+  if (/invalid_grant/i.test(r)) return 'jeton_expire';
+  if (/535|BadCredentials|Username and Password not accepted/i.test(r)) return 'identifiants_refuses';
+  if (/ETIMEDOUT|ECONNREFUSED|ENOTFOUND|EHOSTUNREACH/i.test(r)) return 'reseau';
+  if (/certificat|certificate|self[- ]signed/i.test(r)) return 'certificat';
+  if (/internal_failure/i.test(r)) return 'google_indisponible';
+  return 'autre';
+}
+
+const CACHE_MS = 60_000;
+let dernierControle = null;
+
+router.get('/health/envoi', serviceAutorise, async (req, res) => {
+  const maintenant = Date.now();
+
+  if (dernierControle && maintenant - dernierControle.quand < CACHE_MS) {
+    return res.json({ ...dernierControle.reponse, cache: true });
+  }
+
+  const verdict = await verifierSmtp();
+  const reponse = {
+    envoi: verdict.ok ? 'OK' : 'KO',
+    mode: verdict.mode,
+    horodatage: new Date(maintenant).toISOString(),
+  };
+  if (!verdict.ok) reponse.motif = motifCourt(verdict.raison);
+
+  dernierControle = { quand: maintenant, reponse };
+  return res.json({ ...reponse, cache: false });
 });
 
 /* -------------------------------------------------------------------

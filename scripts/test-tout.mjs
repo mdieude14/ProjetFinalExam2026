@@ -87,6 +87,7 @@ const SUITES = [
   { paquet: 'server', script: 'test:messagerie-agent', libelle: 'Workflows — assistant de messagerie' },
   { paquet: 'server', script: 'test:scrutage', libelle: 'Canal — scrutage Telegram' },
   { paquet: 'server', script: 'test:controles', libelle: 'Exploitation — contrôles d’envoi et de flux' },
+  { paquet: 'server', script: 'test:sante-envoi', libelle: 'Exploitation — sonde /api/health/envoi' },
   { paquet: 'server', script: 'test:perf', libelle: 'API — performance' },
 
   { paquet: 'client', script: 'test:ui', libelle: 'Navigateur — parcours général' },

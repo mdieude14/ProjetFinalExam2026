@@ -50,7 +50,8 @@
     "transferer:n8n": "node scripts/transferer-n8n.mjs",
     "propager:gmail": "node scripts/propager-jeton-gmail.mjs",
     "autoriser:gmail": "node scripts/autoriser-gmail.mjs",
-    "verifier:envoi": "node scripts/verifier-envoi.mjs"
+    "verifier:envoi": "node scripts/verifier-envoi.mjs",
+    "test:sante-envoi": "node tests/sante-envoi.mjs"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",
