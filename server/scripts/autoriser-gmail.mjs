@@ -104,7 +104,20 @@ urlConsentement.searchParams.set('scope', PORTEE);
  * du script repartirait alors sans jeton, pour une raison invisible.
  */
 urlConsentement.searchParams.set('access_type', 'offline');
-urlConsentement.searchParams.set('prompt', 'consent');
+/*
+ * `select_account` EN PLUS DE `consent`, et c'est une correction de terrain.
+ *
+ * Avec `consent` seul, Google réutilise le compte déjà actif dans le
+ * navigateur. Sur un poste où plusieurs comptes sont connectés, le
+ * consentement part alors sur le compte personnel sans que rien ne le dise, et
+ * le jeton obtenu ne donne accès à AUCUNE des boîtes du support.
+ */
+urlConsentement.searchParams.set('prompt', 'consent select_account');
+/*
+ * Et on présélectionne la boîte attendue, pour que le bon compte soit proposé
+ * en premier dans la liste plutôt que cherché.
+ */
+if (process.env.SMTP_USER) urlConsentement.searchParams.set('login_hint', process.env.SMTP_USER.trim());
 
 /** Échange le code d'autorisation contre les jetons. */
 async function echanger(code) {
@@ -301,11 +314,40 @@ serveur.listen(PORT, '127.0.0.1', () => {
   console.log('  ATTENTION : choisissez le compte de la boîte dédiée, pas le compte personnel.\n');
 
   /*
+   * L'ADRESSE EST AUSSI MISE DANS LE PRESSE-PAPIERS, et c'est ce qui sauve
+   * l'opération quand l'ouverture automatique échoue.
+   *
+   * Elle dépasse les deux mille signes : la recopier à la main est hors de
+   * question, et une sélection à la souris dans un terminal coupe presque
+   * toujours une ligne. Elle passe par l'ENTRÉE STANDARD de PowerShell, donc
+   * sans apparaître dans une ligne de commande.
+   */
+  try {
+    const presse = spawn('powershell', ['-NoProfile', '-Command', 'Set-Clipboard -Value $input'], {
+      stdio: ['pipe', 'ignore', 'ignore'],
+    });
+    presse.on('error', () => {});
+    presse.stdin.end(urlConsentement.toString());
+    console.log('  L’adresse est dans le presse-papiers : Ctrl+V suffit.\n');
+  } catch {
+    console.log('  (presse-papiers indisponible : copiez l’adresse ci-dessus)\n');
+  }
+
+  /*
    * `start` PASSE PAR LE SHELL DE WINDOWS, et son premier argument est le
    * TITRE de la fenêtre : l'omettre ferait prendre l'URL pour un titre, et
    * rien ne s'ouvrirait. D'où la chaîne vide.
    */
-  spawn('cmd', ['/c', 'start', '', urlConsentement.toString()], {
+  /*
+   * ET CHAQUE `&` DOIT ÊTRE ÉCHAPPÉ PAR UN `^`, sans quoi rien ne fonctionne.
+   *
+   * `cmd` lit le `&` comme un SÉPARATEUR DE COMMANDES. L'adresse arrive donc
+   * tronquée après `client_id`, et Google répond « Required parameter is
+   * missing: response_type » — une erreur 400 qui accuse l'application alors
+   * que la faute est dans la façon de l'ouvrir. Pire : aucune fenêtre de choix
+   * de compte n'apparaît, ce qui envoie chercher du côté du compte Google.
+   */
+  spawn('cmd', ['/c', 'start', '', urlConsentement.toString().replace(/&/g, '^&')], {
     detached: true,
     stdio: 'ignore',
   }).unref();
