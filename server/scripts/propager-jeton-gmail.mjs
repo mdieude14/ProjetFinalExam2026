@@ -47,10 +47,11 @@
  * « In production » est le seul correctif durable.
  */
 
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
+import { tmpdir } from 'node:os';
 
 const HOTE = 'root@2.24.62.117';
 const CLE_SSH = join(process.env.HOME || process.env.USERPROFILE, '.ssh', 'coachconnect_vps');
@@ -159,12 +160,27 @@ async function principal() {
   }
 
   titre('=== 4. ECRITURE SUR LE VPS ===');
-  // Le jeton passe par l ENTREE STANDARD : il n apparait dans aucune commande,
-  // donc dans aucun historique de shell distant.
+  /*
+   * LE SCRIPT PART PAR `scp`, ET LE JETON PAR L'ENTRÉE STANDARD. Les deux
+   * canaux sont séparés, et cette séparation est le correctif d'un vrai défaut.
+   *
+   * La première version envoyait les DEUX sur l'entrée standard de `ssh`, avec
+   * `bash -s`. Or `bash -s` LIT SON SCRIPT SUR CETTE MÊME ENTRÉE : le `cat`
+   * interne n'avait donc plus rien à lire, et le jeton arrivait vide ou
+   * mélangé au script.
+   *
+   * ET LE SYMPTÔME ÉTAIT PIRE QUE L'ÉCHEC : la commande rendait « ligne
+   * remplacée », sans rien avoir remplacé. Un faux succès ferme l'enquête,
+   * là où une erreur franche l'ouvre. Décelé parce que les deux lignes de
+   * contrôle qui suivent n'affichaient RIEN — une sortie vide là où un
+   * compte-rendu était attendu.
+   */
   const script = [
     'set -eu',
     'cd ' + DIST,
     'JETON=$(cat)',
+    'if [ -z "$JETON" ]; then echo "    STOP : aucun jeton recu sur l entree standard" >&2; exit 3; fi',
+    'case "$JETON" in 1//*) ;; *) echo "    STOP : jeton de forme inattendue" >&2; exit 4;; esac',
     'cp api.env api.env.avant',
     'if grep -q "^' + CLE + '=" api.env; then',
     '  grep -v "^' + CLE + '=" api.env > api.env.tmp',
@@ -180,13 +196,39 @@ async function principal() {
     'rm -f api.env.avant',
   ].join('\n');
 
+  // Le script va dans un fichier sur le VPS, pour laisser l entree standard
+  // libre pour le jeton. Fichier en 700, retire juste apres.
+  const localTmp = join(tmpdir(), 'maj-jeton-' + process.pid + '.sh');
+  const distTmp = '/root/maj-jeton-gmail.sh';
+  let compteRendu = '';
   try {
-    dire(ssh('bash -s', script + '\n' + local + '\n').trimEnd());
+    writeFileSync(localTmp, script + '\n', { mode: 0o600 });
+    execFileSync('scp', ['-q', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=accept-new',
+      '-i', CLE_SSH, localTmp, HOTE + ':' + distTmp], { timeout: 60000 });
+    compteRendu = ssh('chmod 700 ' + distTmp + ' && bash ' + distTmp, local + '\n');
   } catch (e) {
     stop('écriture impossible : ' + String(e.message).split('\n')[0]);
+    try { rmSync(localTmp, { force: true }); } catch { /* rien */ }
     return 1;
   }
-  ok('ligne remplacée, fichier en 600');
+  try { rmSync(localTmp, { force: true }); } catch { /* rien */ }
+
+  // LE COMPTE-RENDU DOIT EXISTER. Une sortie vide est le signe du faux succès
+  // décrit plus haut : on refuse de conclure sans lui.
+  if (!compteRendu.trim()) {
+    stop('le VPS n a rien rendu : écriture NON confirmée');
+    note('ne pas se fier au silence — relancer et lire la sortie');
+    return 1;
+  }
+  compteRendu.split('\n').filter(Boolean).forEach(dire);
+
+  // Et on CONTRE-VERIFIE l empreinte, plutot que de croire le compte-rendu.
+  const relu = ssh('grep "^' + CLE + '=" ' + DIST + '/api.env | cut -d= -f2-').trim();
+  if (emp(relu) !== emp(local)) {
+    stop('APRES ECRITURE, le VPS porte encore une autre valeur (' + emp(relu) + ')');
+    return 1;
+  }
+  ok('empreinte distante CONFORME à la locale : ' + emp(relu));
 
   titre('=== 5. REDEMARRAGE DE L API, ET CONTROLE ===');
   let journal = '';
