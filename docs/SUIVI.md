@@ -18332,7 +18332,7 @@ Mesuré avec la méthode validée *(deux cas témoins à chaque fois)* :
 
 ### LE MALENTENDU QUE J'AI CRÉÉ, ET SA CORRECTION
 
-Le VPS est créé *(hPanel, VPS 2141095)*. Le porteur du projet s'est alarmé : **« c'est la
+Le VPS est créé *(hPanel, VPS <id-du-vps>)*. Le porteur du projet s'est alarmé : **« c'est la
 24.04, c'est pas justement celle qu'il fallait éviter ? »**
 
 - [x] **NON, et la confusion vient de ma formulation.** Ce qu'il fallait refuser n'est pas
@@ -18512,15 +18512,15 @@ fichiers lus par Linux. **J'ai annoncé « les sept fichiers sont en CRLF », do
 
 ### L'IP VÉRIFIÉE AVANT TOUTE CONNEXION, ET ELLE N'AVAIT PAS L'AIR BONNE
 
-L'IP communiquée est `2.24.62.117`. **La plage `2.24.x.x` ne ressemble à aucune plage
+L'IP communiquée est `<ip-du-serveur>`. **La plage `<plage-de-l-hebergeur>` ne ressemble à aucune plage
 Hostinger connue** *(31.220, 72.60, 31.97, 147.93, 82.25, 168.231…)*.
 
 - [x] **ET J'AI VÉRIFIÉ AVANT DE M'Y CONNECTER, délibérément.** Taper sur la machine d'un
       inconnu parce qu'un chiffre a été mal recopié n'est pas une erreur anodine.
 
-- [x] **Le nom inverse a tranché en une commande** : `srv2141095.hstgr.cloud`.
+- [x] **Le nom inverse a tranché en une commande** : `<le-serveur>`.
 
-  > **`2141095` EST EXACTEMENT L'IDENTIFIANT DU TABLEAU DE BORD** *(`hpanel.hostinger.com/vps/2141095/overview`)*.
+  > **`<id-du-vps>` EST EXACTEMENT L'IDENTIFIANT DU TABLEAU DE BORD** *(`<tableau-de-bord-hebergeur>/vps/<id>/overview`)*.
   > **C'est bien le bon serveur**, et mon soupçon sur la plage était infondé.
   >
   > *Vingt secondes pour écarter l'hypothèse la plus coûteuse de la session. Le nom inverse
@@ -18619,7 +18619,7 @@ une troisième fois. **Elle avait une bonne réponse technique que je n'avais pa
 | | Qui | Quoi |
 |---|---|---|
 | **1** | **le porteur** | **installer la clé publique** — le seul verrou |
-| **2** | **le porteur** | acheter le domaine, puis `api` **A** et `n8n` **A** vers `2.24.62.117` |
+| **2** | **le porteur** | acheter le domaine, puis `api` **A** et `n8n` **A** vers `<ip-du-serveur>` |
 | 3 | moi | `installer-vps.sh`, `.env` avec la **même** clé de chiffrement, `docker compose up -d` |
 | 4 | moi | `preparer:production`, puis `transferer:n8n --appliquer` |
 | **5** | **le porteur** | créer le compte propriétaire n8n, **et rien d'autre** |
@@ -18668,14 +18668,14 @@ appeler une API en HTTP *(contenu mixte)*.
   | Suffixe | Dans la liste ? | Quota Let's Encrypt |
   |---|---|---|
   | `nip.io`, `sslip.io` | **absents** | **PARTAGÉ** entre tous leurs utilisateurs |
-  | **`hstgr.cloud`** | **présent** | **propre à chaque `srvXXXXXXX`** |
+  | **`<domaine-hebergeur>`** | **présent** | **propre à chaque `srvXXXXXXX`** |
 
   > **LES SERVICES DE DNS JOKER ÉTAIENT LE RÉFLEXE, ET C'ÉTAIT LE MAUVAIS.** *`nip.io`
-  > résolvait parfaitement `api.2.24.62.117.nip.io` et `n8n.2.24.62.117.nip.io` — deux noms
+  > résolvait parfaitement `api.<ip-du-serveur>.nip.io` et `n8n.<ip-du-serveur>.nip.io` — deux noms
   > gratuits, tentant. Mais un quota partagé par le monde entier s'épuise sans prévenir, et le
   > symptôme serait un certificat refusé la veille de la soutenance.*
 
-- [x] **`srv2141095.hstgr.cloud` a un enregistrement A vers `2.24.62.117`**, donc vers ce VPS
+- [x] **`<le-serveur>` a un enregistrement A vers `<ip-du-serveur>`**, donc vers ce VPS
       exactement. **Aucun achat, aucune propagation à attendre.**
 
 ### UN SEUL NOM, DONC UN ROUTAGE PAR CHEMIN — ET SANS AUCUNE RÉÉCRITURE
@@ -18737,11 +18737,11 @@ d'autorisation d'Atlas.**
 
   | Depuis | IPv4 | IPv6 |
   |---|---|---|
-  | l'hôte | `2.24.62.117` | `2a02:…` *(préféré par défaut)* |
-  | **le conteneur API** | **`2.24.62.117`** | **`ENETUNREACH`** |
+  | l'hôte | `<ip-du-serveur>` | `2a02:…` *(préféré par défaut)* |
+  | **le conteneur API** | **`<ip-du-serveur>`** | **`ENETUNREACH`** |
 
   > **LE RÉSEAU DOCKER N'A PAS D'IPv6, DONC L'API SORT FORCÉMENT EN IPv4.** La préférence de
-  > l'hôte ne la concerne pas. **Une seule adresse à autoriser : `2.24.62.117/32`.**
+  > l'hôte ne la concerne pas. **Une seule adresse à autoriser : `<ip-du-serveur>/32`.**
   >
   > *La leçon est de lieu, pas de méthode : la bonne mesure était à l'intérieur du conteneur.
   > Mesurer au mauvais endroit rend un résultat juste à une question que personne ne pose.*
@@ -18751,7 +18751,7 @@ d'autorisation d'Atlas.**
 
 ### ET `preparer:production --essai` A ATTRAPÉ UNE FAUTE À MOI
 
-- [ ] **J'avais écrit `PUBLIC_URL=https://srv2141095.hstgr.cloud`**, l'adresse de l'API. **Le
+- [ ] **J'avais écrit `PUBLIC_URL=https://<le-serveur>`**, l'adresse de l'API. **Le
       script dicte l'adresse de l'APPLICATION**, et le code lui donne raison :
       `src/config/env.js:79` en fait le domaine public, lu pour les **URL de retour de Stripe**
       et les **liens des courriels de réinitialisation**.
@@ -18774,10 +18774,10 @@ d'autorisation d'Atlas.**
 | Caddy, certificat, routage par chemin | **en service** |
 | n8n, éditeur protégé, clé de chiffrement alignée | **en service** |
 | les 28 variables de l'API, 5 adresses de production | **posées, 0 adresse locale** |
-| **l'API** | **bloquée : `2.24.62.117/32` à autoriser dans Atlas** |
+| **l'API** | **bloquée : `<ip-du-serveur>/32` à autoriser dans Atlas** |
 
 > **UN SEUL CLIC, DANS UNE INTERFACE QUE JE N'AI PAS** : Atlas → **Network Access** → **Add IP
-> Address** → `2.24.62.117/32`. *L'API redémarre en boucle, donc elle se connectera d'elle-même
+> Address** → `<ip-du-serveur>/32`. *L'API redémarre en boucle, donc elle se connectera d'elle-même
 > dès l'autorisation posée.*
 
 ---
@@ -18786,7 +18786,7 @@ d'autorisation d'Atlas.**
 
 ### L'API EST EN SERVICE, ET LE LOGIN FONCTIONNE
 
-L'autorisation `2.24.62.117/32` posée dans Atlas, l'API s'est connectée **d'elle-même**, après
+L'autorisation `<ip-du-serveur>/32` posée dans Atlas, l'API s'est connectée **d'elle-même**, après
 **75 redémarrages** en boucle.
 
 - [x] **Mesuré de l'extérieur, et c'est ce qui compte** :
@@ -18942,7 +18942,7 @@ Les **7 nœuds HTTP** du flux appellent `{{ $json.api }}`, soit l'adresse **publ
 
   | Appel | Résultat |
   |---|---|
-  | `https://srv2141095.hstgr.cloud/api/health` | **échec** |
+  | `https://<le-serveur>/api/health` | **échec** |
   | `http://api:5000/api/health` | **200** |
 
   > **LE REPLI NAT. Un conteneur qui sort vers l'IP publique de sa propre machine pour y
@@ -19014,8 +19014,8 @@ Les **7 nœuds HTTP** du flux appellent `{{ $json.api }}`, soit l'adresse **publ
 
   | Cherché | Trouvé |
   |---|---|
-  | `https://srv2141095.hstgr.cloud/api` | **oui** |
-  | `https://srv2141095.hstgr.cloud/webhook/coachconnect-support` | **oui** |
+  | `https://<le-serveur>/api` | **oui** |
+  | `https://<le-serveur>/webhook/coachconnect-support` | **oui** |
   | `localhost:5000` | **0** |
   | `coachconnect_support_bot` | **0** — `VITE_TELEGRAM_BOT` reste à poser |
 
@@ -19118,7 +19118,7 @@ clé Api sur vercel »*. **L'observation est juste, et elle décrit l'architectu
 
 - [x] **Et `N8N_WEBHOOK_TELEGRAM` est une variable de SERVEUR, lue 0 fois dans `client/src`.**
       Vérifiée en place dans le conteneur API :
-      `https://srv2141095.hstgr.cloud/webhook/telegram-support`.
+      `https://<le-serveur>/webhook/telegram-support`.
 
   > **LE PRÉFIXE `VITE_` EST LE SEUL CRITÈRE QUI TRANCHE** : il désigne ce qui est figé dans le
   > paquet du navigateur. *Tout le reste appartient au serveur, et une variable de serveur
@@ -19402,7 +19402,7 @@ Le porteur du projet a posé la même question à une autre conversation, et m'a
       symptôme indéfiniment là où **publier l'écran de consentement** règle la cause une fois.
 - [ ] **2. Un prérequis manquant QUI VA BLOQUER SON ÉTAPE 6** : reconnecter l'identifiant Gmail
       dans n8n échoue en `redirect_uri_mismatch` sans
-      `https://srv2141095.hstgr.cloud/rest/oauth2-credential/callback` déclarée chez Google.
+      `https://<le-serveur>/rest/oauth2-credential/callback` déclarée chez Google.
 - [ ] **3. Son étape 2 est risquée pour rien** : copier un jeton de 103 signes à la main dans
       `nano`, par le presse-papiers, dans un terminal de navigateur. *`propager:gmail` fait les
       étapes 2, 3 et 4 en une commande, en vérifiant d'abord que Google accepte le jeton.*
