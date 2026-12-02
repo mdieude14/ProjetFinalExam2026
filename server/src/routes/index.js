@@ -88,6 +88,19 @@ export function motifCourt(raison) {
   const r = String(raison ?? '');
   if (/aucune authentification/i.test(r)) return 'non_configure';
   if (/invalid_grant/i.test(r)) return 'jeton_expire';
+  /*
+   * LES DEUX MOTIFS PROPRES AU TRANSPORT PAR L'API, et ils se distinguent :
+   *
+   *   portee_insuffisante  le jeton s'échange très bien, mais il n'autorise
+   *                        pas l'envoi. C'est la panne qu'une réduction de
+   *                        portée mal conduite provoque — et elle ne ressemble
+   *                        en rien à un jeton périmé, donc elle ne se soigne
+   *                        pas pareil : il faut RÉAUTORISER, pas réémettre.
+   *
+   *   jeton_non_echange    Google a répondu sans rendre de jeton d'accès.
+   */
+  if (/portée insuffisante|portee insuffisante/i.test(r)) return 'portee_insuffisante';
+  if (/aucun jeton d.accès obtenu|aucun jeton d.acces obtenu/i.test(r)) return 'jeton_non_echange';
   if (/535|BadCredentials|Username and Password not accepted/i.test(r)) return 'identifiants_refuses';
   if (/ETIMEDOUT|ECONNREFUSED|ENOTFOUND|EHOSTUNREACH/i.test(r)) return 'reseau';
   if (/certificat|certificate|self[- ]signed/i.test(r)) return 'certificat';
@@ -109,6 +122,24 @@ router.get('/health/envoi', serviceAutorise, async (req, res) => {
   const reponse = {
     envoi: verdict.ok ? 'OK' : 'KO',
     mode: verdict.mode,
+    /*
+     * LE TRANSPORT EST EXPOSÉ, ET IL LE FAUT POUR DEUX RAISONS.
+     *
+     *   1. SANS LUI, LA SURVEILLANCE NE SAIT PAS CE QUI A ÉTÉ MESURÉ. En mode
+     *      `api`, cette sonde échange le jeton et lit les portées accordées ;
+     *      en mode `smtp`, elle ouvre une session SMTP. Deux contrôles
+     *      différents sous un même verdict « OK » — et celui qui lit doit
+     *      savoir lequel a eu lieu.
+     *
+     *   2. IL REND LA BASCULE VÉRIFIABLE DE L'EXTÉRIEUR. Après avoir posé
+     *      `MAIL_TRANSPORT=api` sur le serveur, c'est cette valeur qui dit si
+     *      le service a bien relu sa configuration — un redémarrage oublié
+     *      laisserait sinon croire la migration faite.
+     *
+     * Ce n'est pas un secret : le nom d'un canal technique n'apprend rien à
+     * qui n'a pas déjà la clé de service.
+     */
+    transport: verdict.transport,
     horodatage: new Date(maintenant).toISOString(),
   };
   if (!verdict.ok) reponse.motif = motifCourt(verdict.raison);

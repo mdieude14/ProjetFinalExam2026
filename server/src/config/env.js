@@ -238,6 +238,38 @@ export const config = {
       clientSecret: process.env.GOOGLE_OAUTH_CLIENT_SECRET,
       refreshToken: process.env.GOOGLE_OAUTH_REFRESH_TOKEN,
     },
+
+    /*
+     * ------------------------------------------------------------------
+     *  PAR QUEL CHEMIN LES COURRIELS SORTENT — ET POURQUOI C'EST UNE
+     *  VARIABLE ET NON UN CHOIX FIGÉ DANS LE CODE
+     * ------------------------------------------------------------------
+     *
+     *   smtp  (défaut)  SMTP/XOAUTH2 par nodemailer. Le chemin éprouvé.
+     *   api             l'API Gmail, `users.messages.send`.
+     *
+     * LE DÉFAUT EST `smtp`, DÉLIBÉRÉMENT. L'envoi de courriels a été réparé le
+     * 14/11 après deux jours de panne, et confirmé à la main depuis le
+     * back-office. Faire basculer tout le monde par le simple fait de déployer
+     * ce fichier mettrait ce résultat en jeu sans que personne l'ait demandé.
+     *
+     * CE QUE LA BASCULE PERMET, ET C'EST TOUT SON OBJET : réduire la portée
+     * demandée à Google. `https://mail.google.com/` donne un accès COMPLET à la
+     * boîte — lire, écrire, supprimer — alors que le serveur ne fait qu'envoyer.
+     * Or SMTP/XOAUTH2 EXIGE cette portée complète : `gmail.send` ne fonctionne
+     * qu'avec l'API. La seule façon de demander moins est donc de changer de
+     * transport d'abord.
+     *
+     * ET LE REPLI RESTE EN CODE, PAS EN HISTORIQUE GIT : si un envoi réel
+     * échoue après la bascule, remettre `smtp` et redémarrer suffit. Un retour
+     * arrière qui demande un déploiement n'est pas un repli.
+     *
+     *   ⚠️ TANT QUE LA PORTÉE RESTE `https://mail.google.com/`, LES DEUX
+     *   CHEMINS FONCTIONNENT : elle couvre aussi l'API. La réduction à
+     *   `gmail.send` est un geste SÉPARÉ, et elle ferme la porte au retour
+     *   arrière — après elle, `smtp` ne marchera plus.
+     */
+    transport: (process.env.MAIL_TRANSPORT || 'smtp').trim().toLowerCase(),
   },
 
   /**

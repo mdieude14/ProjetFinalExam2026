@@ -22,6 +22,7 @@
 
 import express from 'express';
 import { createServer } from 'node:http';
+import { spawnSync } from 'node:child_process';
 
 import routeur, { motifCourt } from '../src/routes/index.js';
 import { config } from '../src/config/env.js';
@@ -74,9 +75,19 @@ verifier('horodatage fige                 ', un.corps?.horodatage, deux.corps?.h
 
 titre('=== 4. AUCUN SECRET DANS LA REPONSE ===');
 const attendus = un.corps?.envoi === 'KO'
-  ? ['cache', 'envoi', 'horodatage', 'mode', 'motif']
-  : ['cache', 'envoi', 'horodatage', 'mode'];
+  ? ['cache', 'envoi', 'horodatage', 'mode', 'motif', 'transport']
+  : ['cache', 'envoi', 'horodatage', 'mode', 'transport'];
 verifier('champs rendus, et rien de plus  ', attendus, Object.keys(un.corps ?? {}).sort());
+
+/*
+ * LES PORTEES ACCORDEES NE DOIVENT PAS SORTIR.
+ *
+ * `verifierSmtp()` les rend dans son verdict en mode API — c'est utile au
+ * diagnostic cote serveur. Mais la sonde est interrogeable par qui detient la
+ * cle de service : publier la liste des portees accordees renseignerait sur
+ * l'etendue exacte de l'acces dont ce compte dispose.
+ */
+verifier('les portees accordees ne sortent pas ', undefined, un.corps?.portees);
 
 const brut = JSON.stringify(un.corps ?? {}).toLowerCase();
 for (const s of ['refresh', 'token', 'secret', 'client_id', 'password', '1//', 'gocspx']) {
@@ -85,7 +96,8 @@ for (const s of ['refresh', 'token', 'secret', 'client_id', 'password', '1//', '
 
 titre('=== 5. LE MOTIF, QUAND IL Y EN A UN, EST UN CODE COURT ===');
 if (un.corps?.envoi === 'KO') {
-  const codes = ['non_configure', 'jeton_expire', 'identifiants_refuses', 'reseau', 'certificat', 'google_indisponible', 'autre'];
+  const codes = ['non_configure', 'jeton_expire', 'portee_insuffisante', 'jeton_non_echange',
+    'identifiants_refuses', 'reseau', 'certificat', 'google_indisponible', 'autre'];
   verifier('motif dans la liste fermee      ', true, codes.includes(un.corps?.motif));
   verifier('motif sans espace ni ponctuation', true, /^[a-z_]+$/.test(String(un.corps?.motif)));
 } else {
@@ -105,6 +117,15 @@ const cas = [
   ['aucune authentification configurée (ni OAuth2, ni mot de passe)', 'non_configure'],
   ['invalid_grant: Token has been expired or revoked.', 'jeton_expire'],
   ['invalid_grant: Bad Request', 'jeton_expire'],
+  /*
+   * LES DEUX MOTIFS DU TRANSPORT PAR L'API, et leur distinction est le fond du
+   * sujet : un jeton qui s'echange PARFAITEMENT mais n'autorise pas l'envoi ne
+   * se soigne pas comme un jeton perime. Il faut REAUTORISER, pas reemettre.
+   * Confondre les deux ferait tourner en rond pendant des heures.
+   */
+  ['portée insuffisante pour envoyer : https://www.googleapis.com/auth/gmail.readonly', 'portee_insuffisante'],
+  ['portée insuffisante pour envoyer : aucune portée accordée', 'portee_insuffisante'],
+  ['aucun jeton d’accès obtenu en échange', 'jeton_non_echange'],
   ['Invalid login: 535-5.7.8 Username and Password not accepted.', 'identifiants_refuses'],
   ['connect ETIMEDOUT 142.250.74.109:587', 'reseau'],
   ['unable to verify the first certificate', 'certificat'],
@@ -121,6 +142,55 @@ titre('=== 8. AUCUN MOTIF NE PEUT DIVULGUER QUOI QUE CE SOIT ===');
 const tousLesMotifs = cas.map(([m]) => motifCourt(m));
 verifier('tous en minuscules et tirets bas', true, tousLesMotifs.every((m) => /^[a-z_]+$/.test(m)));
 verifier('aucun ne reprend le message brut', true, tousLesMotifs.every((m) => m.length <= 24));
+
+titre('=== 9. LA BASCULE DE TRANSPORT, ET SON REPLI ===');
+/*
+ * POURQUOI UN SOUS-PROCESSUS, ET NON UNE VARIABLE CHANGEE A CHAUD.
+ *
+ * `config` est construite A L'IMPORT de `env.js`, une fois pour tout le
+ * processus. Ecrire `process.env.MAIL_TRANSPORT = 'api'` ici ne changerait donc
+ * RIEN : le module est deja charge, et le test passerait au vert en croyant
+ * avoir bascule. C'est le precedent de `modeAvec()` dans `test:mot-de-passe`,
+ * et pour exactement la meme raison.
+ *
+ * LA TROISIEME ASSERTION EST LA PLUS IMPORTANTE : demander `api` sans OAuth2
+ * configure doit REDESCENDRE sur SMTP, qui sait s'authentifier par mot de
+ * passe. Sans ce repli, une configuration incomplete produirait une erreur
+ * d'authentification obscure alors que la cause est ailleurs.
+ */
+const verdictAvec = (variables) => {
+  const r = spawnSync(
+    process.execPath,
+    ['--input-type=module', '-e',
+      "const m = await import('./src/services/mail.service.js');" +
+      'const v = await m.verifierSmtp();' +
+      "console.log('@@' + JSON.stringify({ mode: v.mode, transport: v.transport }));"],
+    {
+      cwd: new URL('..', import.meta.url),
+      env: { ...process.env, ...variables },
+      encoding: 'utf8',
+      timeout: 60_000,
+    }
+  );
+  const ligne = (r.stdout || '').split('\n').find((l) => l.includes('@@'));
+  try { return JSON.parse(ligne.slice(ligne.indexOf('@@') + 2)); }
+  catch { return { erreur: (r.stderr || '').trim().split('\n')[0] || `code ${r.status}` }; }
+};
+
+const sansOAuth = {
+  GOOGLE_OAUTH_CLIENT_ID: '',
+  GOOGLE_OAUTH_CLIENT_SECRET: '',
+  GOOGLE_OAUTH_REFRESH_TOKEN: '',
+};
+
+verifier('MAIL_TRANSPORT absent   -> smtp', 'smtp', verdictAvec({ MAIL_TRANSPORT: '' }).transport);
+verifier('MAIL_TRANSPORT=smtp     -> smtp', 'smtp', verdictAvec({ MAIL_TRANSPORT: 'smtp' }).transport);
+verifier('MAIL_TRANSPORT=api      -> api ', 'api', verdictAvec({ MAIL_TRANSPORT: 'api' }).transport);
+verifier('  « API » en majuscules -> api ', 'api', verdictAvec({ MAIL_TRANSPORT: '  API  ' }).transport);
+verifier('api SANS OAuth2         -> repli smtp', 'smtp',
+  verdictAvec({ MAIL_TRANSPORT: 'api', SMTP_PASS: 'abcdabcdabcdabcd', ...sansOAuth }).transport);
+verifier('et le MODE reste inchange par la bascule', 'oauth2',
+  verdictAvec({ MAIL_TRANSPORT: 'api' }).mode);
 
 serveur.close();
 
