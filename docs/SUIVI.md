@@ -19449,3 +19449,268 @@ Le porteur du projet a posé la même question à une autre conversation, et m'a
 - [x] **Tranché par l'autorité compétente** : `docker exec coachconnect-caddy caddy validate`
       sur le VPS rend **`Valid configuration`**. *Le Caddy qui sert la configuration est un
       meilleur juge que le Caddy qui ne tourne pas.*
+
+---
+
+## 16.16 — La sonde d'envoi livrée, les deux politiques écrites, et un analyseur qui m'a menti `VÉRIFIÉ` / `BLOQUÉ SUR UN GESTE`
+
+### LA SONDE, ET LES TROIS DÉCISIONS QU'ELLE PORTE
+
+Le porteur du projet a tranché : la vérification du jeton se fera **dans n8n**, avec une alerte
+Telegram, construite dans l'autre conversation. Côté CoachConnect, la tâche est plus étroite —
+*« un point de santé protégé par la clé de service, qui renvoie seulement « envoi OK / KO » sans
+aucun secret »*.
+
+- [x] **`GET /api/health/envoi`**, derrière `serviceAutorise` *(en-tête `x-service-key`)*,
+      appelant le `verifierSmtp()` qui existait déjà. Commit **`fe6d68a`**, 4 fichiers,
+      215 lignes.
+
+| Décision | Pourquoi, et ce que l'autre choix aurait coûté |
+|---|---|
+| **200 même quand l'envoi est KO** | Un 503 confondrait *« le contrôle a eu lieu et dit KO »* avec *« le contrôle lui-même est injoignable »*. Deux pannes qui ne se soignent pas pareil : la seconde est une panne de serveur. |
+| **Le motif est un code court** | `jeton_expire`, `identifiants_refuses`, `reseau`… Un message d'erreur brut peut porter des détails d'infrastructure ; un code suffit pour agir et ne peut rien divulguer. |
+| **Résultat gardé 60 secondes** | `verifierSmtp()` ouvre une **vraie session authentifiée** chez Google. Sans ce cache, qui détient la clé de service ferait limiter le compte en interrogeant la sonde en boucle. |
+
+  > **UNE PANNE PROVOQUÉE PAR L'OUTIL CENSÉ LA DÉTECTER.** *C'est le risque propre à toute
+  > sonde qui mesure en appelant vraiment : elle devient elle-même une charge. Le cache n'est
+  > pas une optimisation, c'est une condition de sûreté.*
+
+- [x] **32 assertions au vert**, dont l'absence de tout secret dans la réponse *(7 motifs
+      cherchés : `refresh`, `token`, `secret`, `client_id`, `password`, `1//`, `gocspx`)* et les
+      **dix branches de `motifCourt()`**, éprouvées sur les messages **réellement rencontrés sur
+      ce projet** — `invalid_grant` du 14/11, `535-5.7.8` du test de mot de passe applicatif,
+      `internal_failure` juste après la réémission du jeton.
+
+- [x] **Et le jeton tenait encore au 01/12** : la suite rend `envoi OK`, aucun motif. *Mesure du
+      jour, valable au jour de la mesure — c'est la leçon de la version de n8n, déjà payée.*
+
+### LE DÉPLOIEMENT : LA MESURE D'ABORD, LE GESTE ENSUITE
+
+- [x] **L'absence de la sonde sur le VPS, mesurée de l'extérieur et ANCRÉE SUR UNE PRÉSENCE** :
+
+  ```
+  https://<nom public>/api/health        -> 200   {"base":"connecte"}
+  https://<nom public>/api/health/envoi  -> 404
+  ```
+
+  > **LE 200 EST CE QUI DONNE SON SENS AU 404.** *Seul, le 404 pourrait vouloir dire « le
+  > serveur est mort ». Avec le 200 à côté, il ne peut plus dire qu'une chose : la route
+  > manque. Le passage de ce **404 à un 401** sera la preuve du déploiement — pas une
+  > supposition, un changement d'état observé.*
+
+- [x] **Le VPS est propre avant de le toucher** : aucune dérive locale, `4d84ae7`, trois
+      conteneurs debout, l'API saine depuis 4 jours, **42 Go de disque et 2,6 Go de mémoire
+      libres**. *Mesurer la place AVANT une reconstruction, parce que l'échec par disque plein
+      arrive à mi-chemin et laisse l'image à moitié construite.*
+
+- [ ] **ET LE PUSH A ÉTÉ REFUSÉ PAR LE GARDE-FOU DE LA SESSION**, pas par le porteur du projet.
+      Le dépôt du VPS récupère le code par `git pull` : sans push, pas de déploiement.
+
+  > **CE N'EST PAS CONTOURNABLE PAR UN `scp`, ET C'EST VOLONTAIRE DE NE PAS L'AVOIR FAIT.**
+  > *Copier le fichier à la main recréerait exactement la dérive VPS/dépôt qu'il a fallu
+  > récupérer en novembre — trois fichiers vivants sur le serveur et absents du dépôt. Le
+  > raccourci d'aujourd'hui est la fouille archéologique de la semaine prochaine.*
+
+### LES DEUX POLITIQUES DE CONFIDENTIALITÉ
+
+Exigence du porteur : **aucune information d'infrastructure**. Elle demande une ligne, et la
+ligne est plus fine qu'elle n'y paraît.
+
+| | Écrit | Pourquoi |
+|---|---|---|
+| **INTERDIT** | nom de machine, adresse IP, port, hébergeur, relais, conteneurs, automate | Une politique est une page **publique et indexée**. Les robots qui balaient les ports la lisent comme les autres. *(Leçon 15.x : l'API de développement était déjà balayée.)* |
+| **OBLIGATOIRE** | Stripe, Cloudinary, Atlas, Google, Anthropic, Telegram | Le RGPD impose de **nommer les destinataires** et de dire si les données sortent de l'Union. |
+
+  > *« Stripe traite les paiements » est une obligation légale ; « l'API tourne sur telle
+  > machine » n'apprend rien à l'utilisateur et beaucoup à un attaquant. Les deux phrases
+  > parlent de tiers, une seule est une fuite.*
+
+- [x] **Tout ce qu'annoncent ces pages a été MESURÉ DANS LE CODE, pas supposé** : les champs
+      viennent de `User.js`, les durées des index TTL *(`Story.js` : 24 h ; `Notification.js` :
+      30 jours)*, et le droit à l'effacement de `desactiverCompte()`.
+
+- [x] **ET CE DERNIER POINT A CHANGÉ LA RÉDACTION.** `desactiverCompte()` fait
+      `isActive: false` et incrémente `refreshTokenVersion` : il **DÉSACTIVE SANS EFFACER**.
+
+  > **ÉCRIRE « VOUS POUVEZ SUPPRIMER VOTRE COMPTE » AURAIT ÉTÉ FAUX.** *Une politique de
+  > confidentialité est un engagement juridique : y promettre un effacement que le code ne fait
+  > pas est pire que ne rien promettre. D'où la formulation en deux temps — désactivation
+  > immédiate dans l'application, effacement définitif sur demande sous trente jours.*
+
+- [x] **La route est déclarée hors des DEUX gardes**, et pour deux raisons qui se cumulent :
+      hors de `ProtectedRoute` parce que **Google vérifie l'adresse sans compte** — derrière la
+      garde, son relecteur verrait l'écran de connexion et la vérification serait refusée ;
+      hors de `PublicRoute` parce qu'un **connecté doit pouvoir relire** ce qu'il a accepté.
+
+- [x] **Le lien vit sur l'écran de connexion**, qui est le **seul écran public** : `/` renvoie
+      vers `/home`, qui exige une session. *Un lien placé derrière la connexion serait invisible
+      pour le relecteur.*
+
+- [x] **La règle de réécriture vérifiée AVANT de livrer**, et c'était un vrai piège :
+      `vercel.json` réécrit `/((?!api/|socket\.io/|assets/|favicon\.svg).*)` vers
+      `/index.html`. `/confidentialite` y est bien couvert. *Sans cette vérification, l'adresse
+      aurait rendu 404 en production — et une politique introuvable fait refuser la
+      vérification Google aussi sûrement qu'une politique absente.*
+
+- [x] **La page du portfolio va dans `public/`, pas à la racine du dépôt**, et c'est prouvé par
+      **deux cas de contrôle déjà sur le disque** : `public/vite.svg` et `public/planet` se
+      retrouvent tous deux dans `dist/`, que `netlify.toml` publie.
+
+  > *La correction aurait pu rester une affirmation de documentation Vite. Deux fichiers déjà
+  > présents la transforment en mesure, pour le prix d'un `test -f`.*
+
+### L'ANALYSEUR QUI M'A MENTI, ET LES DEUX ASSERTIONS PASSÉES PAR ACCIDENT
+
+Pour prouver que la route est hors des gardes, un analyseur lit `App.jsx` et équilibre les
+balises. Premier jet, par expression régulière : `<Route\b[^>]*?(\/)?>`.
+
+- [x] **Il a rendu un ÉCHEC sur une route correcte.** `<Route element={<PublicRoute />}>`
+      contient un `/>` **à l'intérieur de son attribut** : le motif l'a lu comme une balise
+      auto-fermante, n'a jamais ouvert le bloc, et a conclu que celui-ci s'étendait jusqu'à la
+      fin du fichier.
+
+- [x] **ET LE PLUS INSTRUCTIF N'EST PAS L'ÉCHEC, CE SONT LES DEUX ASSERTIONS VOISINES PASSÉES
+      AU VERT.** `ProtectedRoute` et `Layout` ont subi exactement le même défaut — bloc
+      « s'étendant jusqu'à la fin » — mais la route étudiée est déclarée **avant** eux dans le
+      fichier. `posRoute < debut` suffisait. Elles ont donc affirmé juste, pour une raison
+      fausse.
+
+  > **UN TEST QUI PASSE POUR LA MAUVAISE RAISON EST PLUS DANGEREUX QU'UN TEST QUI ÉCHOUE.**
+  > *L'échec m'a fait regarder ; les deux verts m'auraient laissé croire que l'instrument
+  > marchait. Si ma route avait été déclarée en bas du fichier, les trois assertions auraient
+  > échoué et j'aurais cherché le défaut dans `App.jsx`.*
+
+- [x] **Corrigé par un automate qui suit la profondeur des accolades** — le `>` qui termine une
+      balise est celui rencontré hors de toute accolade — **et l'analyseur est désormais éprouvé
+      sur des témoins dont la réponse est connue** : `/login` est sous `PublicRoute`, `/home`
+      sous `ProtectedRoute` et pas sous `PublicRoute`, `/reinitialiser-mot-de-passe` hors des
+      deux.
+
+  > *Sans témoins, un analyseur cassé qui répondrait toujours « hors du bloc » validerait la
+  > route sans rien mesurer. C'est la même famille que le faux vert des ports : il faut d'abord
+  > établir que l'instrument parle.*
+
+### CE QUE LE NAVIGATEUR NE POUVAIT PAS ÉPROUVER
+
+- [x] **Le cas « un connecté relit la politique » a d'abord été écrit avec un faux jeton dans
+      `localStorage`. Il ne prouvait rien.** La session de ce projet tient dans un **cookie
+      `httpOnly`** que React ne peut ni lire ni écrire *(`AuthContext.jsx:18`)*, et
+      `estConnecte` vaut `Boolean(utilisateur)`, résultat d'un appel à l'API.
+
+  > **LE TEST SERAIT PASSÉ AU VERT EN AFFIRMANT EXACTEMENT CE QU'IL N'AVAIT PAS MESURÉ.**
+  > *Le contexte serait resté « non connecté », la page se serait affichée, et l'assertion
+  > aurait conclu « un connecté peut la lire ». Vérifié par lecture du code avant de lancer, et
+  > non après avoir vu un vert rassurant.*
+
+- [x] **Remplacé par une vérification de la CAUSE** — la structure du routage — plutôt que par
+      une mise en scène de l'effet.
+
+- [x] **Et le serveur statique du test reproduit la règle de réécriture de `vercel.json`**,
+      écoute sur `127.0.0.1` *(Vite n'écoute qu'en IPv6 sur ce poste, leçon 16.14)*, et n'a
+      besoin **ni de l'API ni de Mongo** : la page n'appelle aucun service.
+
+- [x] **Il refuse de tourner si `dist/` manque**, au lieu de valider le vide.
+
+  > *Dix contrôles d'absence sur une page introuvable passeraient tous au vert. Même famille
+  > que le faux vert de confidentialité déjà consigné : **une page blanche ne contient rien de
+  > ce qu'on y cherche**.*
+
+- [x] **45 assertions au vert**, et le lanceur reste aligné : **41 suites déclarées, 41
+      trouvées**, aucune oubliée, aucun fantôme.
+
+### CE QUI RESTE, ET DANS CET ORDRE
+
+| | Qui | Quoi |
+|---|---|---|
+| 1 | **porteur** | autoriser le push, sans quoi le déploiement de la sonde est impossible |
+| 2 | moi | `git pull` + reconstruction de l'image API sur le VPS, puis **404 → 401** vérifié de l'extérieur |
+| 3 | **porteur** | **remplir les 7 marqueurs** : adresse de contact *(4 + 3)*, et le nom exact de l'application dans la console Google |
+| 4 | moi | migration vers l'API Gmail **avec repli par variable**, puis adaptation de la sonde au mode API *(échange du jeton de rafraîchissement + présence de la portée `gmail.send`, sans rien envoyer)* |
+| 5 | **porteur** | envoi réel depuis `/admin/moderation` **après** migration |
+| 6 | moi | réduction de la portée à `gmail.send` et réautorisation, **seulement après** |
+| 7 | **porteur** | publication de l'application, écran par écran |
+
+- [ ] **Deux dossiers vides parasitent `docker/n8n/hostinger/`** : `Caddyfile;C` et
+      `Caddyfile.nom-unique;C`, créés le 08/11 par une redirection PowerShell ratée. **Git ne
+      voit pas les dossiers vides** : ils n'ont jamais été commités et ne le seront pas. À
+      retirer du poste, sans conséquence sur le dépôt.
+
+### ADDENDUM — LE DÉPLOIEMENT FAIT, ET LE 404 DEVENU 401
+
+Le porteur du projet a autorisé le push. La chaîne complète a été exécutée et **mesurée depuis
+l'extérieur**, c'est-à-dire depuis le poste et non depuis le serveur.
+
+- [x] **Poussé** : `3b88e14..fe6d68a`, puis `origin/main` et la branche locale à égalité.
+
+- [x] **Récupéré sur le serveur** : `4d84ae7` → `fe6d68a`, et la route **vérifiée dans le code
+      reçu** avant de reconstruire quoi que ce soit. *Un `git pull` qui annonce « up to date »
+      ne prouve pas que le fichier attendu est là.*
+
+- [x] **Image de l'API reconstruite**, conteneur recréé, **sain en 3 secondes**. Les deux autres
+      services n'ont pas bougé : `Up 2 weeks` pour le relais comme pour l'automate.
+
+  > *`up -d --build api` ne touche qu'un service. Le relais dépend de l'API, pas l'inverse :
+  > reconstruire l'un ne redémarre pas l'autre. C'est ce qui permet de livrer l'API sans
+  > interrompre les webhooks.*
+
+- [x] **LA PREUVE EST UN CHANGEMENT D'ÉTAT, PAS UNE LECTURE ISOLÉE** :
+
+  | Appel | Avant | Après |
+  |---|---|---|
+  | `/api/health` *(ancrage)* | 200 | 200 |
+  | `/api/health/envoi` sans clé | **404** | **401** |
+  | `/api/health/envoi` mauvaise clé | — | **401** |
+  | `/api/health/envoi` bonne clé | — | **200** |
+
+  ```
+  {"envoi":"OK","mode":"oauth2","horodatage":"2026-12-01T15:16:25.778Z","cache":true}
+  ```
+
+- [x] **Le `cache:true` du second appel montre que la protection contre le martèlement
+      fonctionne aussi en production**, et pas seulement dans la suite locale.
+
+- [x] **Et `envoi: OK` côté serveur** : le jeton de production est valide. *La sonde ne dit donc
+      pas seulement « je réponds », elle dit « l'envoi marche » — ce qui était tout l'objet.*
+
+- [x] **La clé de service a été lue sur le serveur et jamais affichée** : seules sa longueur et
+      les huit premiers caractères de son empreinte SHA-256 ont été imprimés.
+
+  > **ET CE CONTRÔLE N'EST PAS DÉCORATIF.** *Une clé vide aurait fait rendre 401 à l'appel « avec
+  > la bonne clé », et j'aurais conclu à une sonde cassée. Vérifier que l'instrument porte
+  > quelque chose avant de lui faire dire quelque chose, encore une fois.*
+
+### LES MARQUEURS, ET UN CONTRÔLE QUI DEVIENT UNE ASSERTION
+
+- [x] **Adresse de contact de l'application** : `support.coachconnect.app@gmail.com`, une
+      adresse **de service** et non une adresse personnelle. *Dès la mise en ligne, l'adresse
+      portée par la page est lisible par tous les moissonneurs ; une adresse de service se
+      filtre ou s'abandonne, une adresse personnelle se subit.*
+
+- [x] **Adresse de la page du portfolio** : une **adresse étiquetée** dérivée de l'adresse
+      personnelle, qui permet le filtrage sans créer de boîte. Le `+` est écrit `%2B` dans le
+      `href` et en clair dans le texte affiché : *certains clients de messagerie anciens
+      décodent un `+` d'URL en espace, ce qui donnerait une adresse invalide au moment précis où
+      quelqu'un veut exercer ses droits.*
+
+- [x] **Formulation élargie sur la page du portfolio** : « recherche d'**emploi et**
+      d'alternance », **six occurrences** corrigées — titre, description, surtitre et trois
+      paragraphes. *Vérifiées une à une pour la grammaire : « une recherche de… », « le temps de
+      la recherche de… » ne se corrigent pas par un remplacement aveugle.*
+
+- [x] **IL RESTE UNE SEULE VALEUR**, et elle ne se trouve pas dans ce dépôt : le **nom exact de
+      l'application dans la console Google**. *Un écart avec le nom enregistré suffit à faire
+      refuser la vérification.*
+
+- [x] **Le contrôle des marqueurs a donc été DÉDOUBLÉ** : **assertion dure** pour la page de
+      l'application, désormais complète — un marqueur qui y réapparaîtrait serait une régression
+      silencieuse — et **avertissement** pour celle du portfolio, qui attend une valeur extérieure.
+
+  > *Un seul contrôle pour les deux obligeait à choisir entre bloquer la suite sur une question
+  > ouverte et laisser publier une page incomplète. Le dédoubler coûte quatre lignes.*
+
+- [x] **46 assertions au vert.**
+
+- [x] **Les deux dossiers vides retirés** par `rmdir`, choisi parce qu'il **REFUSE** de
+      supprimer un dossier non vide — vérification faite avant, et filet s'il s'était trompé.
+      Les deux vrais `Caddyfile` intacts *(7142 et 6048 octets)*, et le dépôt n'a rien vu
+      changer : git ignore les dossiers vides.

@@ -146,6 +146,19 @@ export default function Login() {
               Créer un compte
             </Link>
           </p>
+
+          {/*
+            LE LIEN VERS LA POLITIQUE EST ICI PARCE QUE C'EST LE SEUL ÉCRAN
+            PUBLIC. `/` renvoie vers `/home`, qui exige une session : un
+            visiteur — ou le relecteur de Google — atterrit donc toujours sur
+            cette page. Un lien placé derrière la connexion serait invisible
+            pour eux, et la vérification de l'application serait refusée.
+          */}
+          <p className="mt-4 text-center text-xs text-ardoise-400">
+            <Link to="/confidentialite" className="hover:text-ardoise-600 hover:underline">
+              Politique de confidentialité
+            </Link>
+          </p>
         </div>
       </div>
     </div>

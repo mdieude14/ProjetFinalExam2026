@@ -340,6 +340,21 @@ export default function Register() {
               Se connecter
             </Link>
           </p>
+
+          {/*
+            Sur CET écran, le lien n'est pas qu'une obligation d'affichage : la
+            création de compte est le moment où le consentement est donné. Il
+            doit donc être possible de lire ce à quoi l'on consent AVANT de
+            cliquer, et sans quitter l'inscription par une porte sans retour —
+            d'où une page publique plutôt qu'un document téléchargé.
+          */}
+          <p className="mt-4 text-center text-xs text-ardoise-400">
+            En créant un compte, vous acceptez notre{' '}
+            <Link to="/confidentialite" className="underline hover:text-ardoise-600">
+              politique de confidentialité
+            </Link>
+            .
+          </p>
         </div>
       </div>
     </div>

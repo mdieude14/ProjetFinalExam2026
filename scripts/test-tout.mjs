@@ -91,6 +91,7 @@ const SUITES = [
   { paquet: 'server', script: 'test:perf', libelle: 'API — performance' },
 
   { paquet: 'client', script: 'test:ui', libelle: 'Navigateur — parcours général' },
+  { paquet: 'client', script: 'test:confidentialite', libelle: 'Publication — pages de confidentialité' },
   { paquet: 'client', script: 'test:story-camera', libelle: 'Navigateur — story par la caméra' },
   { paquet: 'client', script: 'test:publication-toggle', libelle: 'Navigateur — bascule du compositeur' },
   { paquet: 'client', script: 'test:carrousel', libelle: 'Navigateur — carrousel des publications' },

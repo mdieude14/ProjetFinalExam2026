@@ -26,6 +26,7 @@
     "auditer:attentes": "node scripts/auditer-attentes.mjs",
     "test:support": "node tests/support.mjs",
     "test:carrousel": "node tests/carrousel.mjs",
+    "test:confidentialite": "node tests/confidentialite.mjs",
     "test:telegram": "node tests/telegram.mjs"
   },
   "dependencies": {

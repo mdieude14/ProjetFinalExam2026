@@ -48,6 +48,7 @@ const EventDetail = lazy(() => import('@/pages/EventDetail'));
 
 import PaymentSuccess from '@/pages/PaymentSuccess';
 import Moderation from '@/pages/admin/Moderation';
+import Confidentialite from '@/pages/Confidentialite';
 import NotFound from '@/pages/NotFound';
 
 /**
@@ -85,6 +86,23 @@ export default function App() {
         vers l'accueil sans pouvoir changer son mot de passe.
       */}
       <Route path="/reinitialiser-mot-de-passe" element={<ReinitialiserMotDePasse />} />
+
+      {/*
+        LA POLITIQUE DE CONFIDENTIALITÉ EST HORS DES DEUX GARDES, et pour deux
+        raisons qui se cumulent :
+
+          - hors de `ProtectedRoute`, parce que Google vérifie cette adresse
+            SANS COMPTE. Derrière la garde, son relecteur verrait l'écran de
+            connexion et la vérification de l'application serait refusée.
+
+          - hors de `PublicRoute`, parce qu'un utilisateur DÉJÀ CONNECTÉ doit
+            pouvoir la relire. Sous cette garde, il serait renvoyé vers
+            l'accueil — même piège que pour la réinitialisation ci-dessus.
+
+        Elle n'est pas non plus sous `Layout` : la barre de navigation suppose
+        une session ouverte.
+      */}
+      <Route path="/confidentialite" element={<Confidentialite />} />
 
       {/* --- Utilisateurs connectes --- */}
       <Route element={<ProtectedRoute />}>
