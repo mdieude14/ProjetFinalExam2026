@@ -63,7 +63,7 @@ const DONNEES = [
   {
     quoi: 'Mot de passe',
     pourquoi:
-      'Vous connecter. Il n’est jamais conservé en clair : seule une empreinte irréversible est enregistrée, et personne — pas même l’administrateur — ne peut le relire',
+      'Vous connecter. Il n’est jamais conservé en clair : seule une empreinte irréversible est enregistrée, et personne ne peut le relire, pas même l’administrateur',
   },
   {
     quoi: 'Photo de profil, présentation, sports pratiqués, ville',
@@ -211,7 +211,7 @@ export default function Confidentialite() {
           </div>
           <p>
             La base légale est l’exécution du contrat qui nous lie lorsque vous utilisez le service,
-            et votre consentement pour ce qui est facultatif — au premier rang duquel votre
+            et votre consentement pour ce qui est facultatif, au premier rang duquel votre
             position.
           </p>
         </Section>

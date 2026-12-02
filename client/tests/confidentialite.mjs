@@ -419,5 +419,22 @@ try {
 
 const echecs = resultats.filter((r) => !r.ok).length;
 titre(`=== ${resultats.length - echecs}/${resultats.length} au vert, ${echecs} echec(s) ===`);
-console.log('');
+
+/*
+ * LA LIGNE QUE LE LANCEUR SAIT LIRE, ET SON ABSENCE M'A COUTE UN FAUX ECHEC.
+ *
+ * `scripts/test-tout.mjs` l.819 extrait le score avec
+ * `/(\d+)\/(\d+) vérifications réussies/`, et sa decision est
+ * `if (code === 0 && score)`. Cette suite rendait bien 0, mais son bilan
+ * s'ecrivait « 46/46 au vert » : le score etait donc ILLISIBLE, et la campagne
+ * l'a classee en ECHEC alors que ses 46 assertions etaient toutes passees.
+ *
+ * PIRE QUE LE FAUX ECHEC : ses 46 verifications etaient ABSENTES du total de la
+ * campagne. Une suite que le lanceur ne sait pas lire ne protege personne — elle
+ * figure dans le registre, elle s'execute, et son resultat ne compte pas.
+ *
+ * Le libelle exact, accents compris, fait donc partie du contrat.
+ */
+console.log(`\n${resultats.length - echecs}/${resultats.length} vérifications réussies\n`);
+
 process.exitCode = echecs ? 1 : 0;

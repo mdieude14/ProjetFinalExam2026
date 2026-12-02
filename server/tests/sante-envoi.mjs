@@ -130,5 +130,21 @@ if (un.corps?.envoi === 'KO') {
   console.log(`  \u001b[33mNOTE\u001b[0m  la sonde rend KO (${un.corps.motif}) : la route fonctionne,`);
   console.log('        c est l envoi qui est en panne. Voir npm run autoriser:gmail.');
 }
-console.log('');
+
+/*
+ * LA LIGNE QUE LE LANCEUR SAIT LIRE, ET SON ABSENCE M'A COUTE UN FAUX ECHEC.
+ *
+ * `scripts/test-tout.mjs` l.819 extrait le score avec
+ * `/(\d+)\/(\d+) vérifications réussies/`, et sa decision est
+ * `if (code === 0 && score)`. Cette suite rendait bien 0, mais son bilan
+ * s'ecrivait « 32/32 au vert » : le score etait donc ILLISIBLE, et la campagne
+ * l'a classee en ECHEC alors que ses 32 assertions etaient toutes passees.
+ *
+ * PIRE QUE LE FAUX ECHEC : ses 32 verifications etaient ABSENTES du total de la
+ * campagne. Une suite que le lanceur ne sait pas lire ne protege personne.
+ *
+ * Le libelle exact, accents compris, fait donc partie du contrat.
+ */
+console.log(`\n${resultats.length - echecs}/${resultats.length} vérifications réussies\n`);
+
 process.exitCode = echecs ? 1 : 0;
