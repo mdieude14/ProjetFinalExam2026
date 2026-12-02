@@ -19966,3 +19966,119 @@ total : elle est dans la répartition de ces six.
 - [ ] **ET LE GESTE NE TOUCHE TOUJOURS PAS L'HISTOIRE.** `git log -p` porte les sept occurrences
       comme il porte l'adresse du serveur. *Une réécriture d'historique invalide tous les clones :
       c'est un geste à part, qui se décide pour lui-même.*
+
+---
+
+## 16.18 — L'API Gmail en second transport, et pourquoi le défaut reste SMTP  `VÉRIFIÉ` / `BASCULE EN ATTENTE`
+
+### CE QUE CETTE MIGRATION SERT, ET CE N'EST PAS L'API
+
+- [x] **`https://mail.google.com/` donne un accès COMPLET à la boîte** — lire, écrire, supprimer
+      — alors que le serveur ne fait **qu'envoyer**. Or **SMTP/XOAUTH2 EXIGE cette portée** :
+      `gmail.send` ne fonctionne qu'avec l'API.
+
+  > **CHANGER DE TRANSPORT EST DONC LE PRÉALABLE À TOUTE RÉDUCTION DE PORTÉE, pas une fin en
+  > soi.** *Et c'est la correction d'une erreur à moi, déjà consignée : j'avais recommandé
+  > `gmail.send` SANS vérifier le transport. La portée aurait cassé l'envoi le jour même. Le
+  > second avis du porteur du projet l'a relevé avant moi.*
+
+- [x] **LE DÉFAUT RESTE `smtp`.** L'envoi a été réparé le 14/11 après deux jours de panne, et
+      confirmé à la main depuis le back-office. *Faire basculer tout le monde par le seul fait de
+      déployer un commit mettrait ce résultat en jeu sans que personne l'ait demandé.*
+
+- [x] **Et le repli vit dans le CODE, pas dans l'historique git** : remettre `smtp` et redémarrer
+      suffit. *Un retour arrière qui exige un déploiement n'est pas un repli.*
+
+### DEUX AXES QU'IL NE FAUT PAS CONFONDRE
+
+| | Répond à | Valeurs |
+|---|---|---|
+| le **MODE** | comment on s'authentifie | `oauth2`, `mot de passe`, `aucun` |
+| le **TRANSPORT** | par quel canal on sort | `smtp`, `api` |
+
+- [x] **`modeEnvoi()` ne répond QUE du premier, et son vocabulaire ne change pas** :
+      `test:mot-de-passe` éprouve ses trois valeurs exactes, dans un sous-processus, et un
+      quatrième mot l'aurait cassé.
+
+- [x] **AUCUN EXPORT N'A ÉTÉ AJOUTÉ**, et c'est une contrainte de sécurité **préexistante** que
+      j'ai découverte en la cherchant : `test:mot-de-passe` vérifie que ce service n'expose QUE
+      quatre fonctions, parce qu'*« une fonction de lecture, même pratique pour un diagnostic,
+      ferait de cet identifiant un outil d'inspection de la boîte »*.
+
+  > *Excellente règle, et elle a dicté le dessin : le transport se lit dans le RETOUR de
+  > `verifierSmtp()`, pas par une nouvelle porte. Vérifié — liste blanche inchangée, cinq
+  > nouvelles fonctions toutes privées.*
+
+### TROIS DÉCISIONS TECHNIQUES, ET LEURS RAISONS
+
+- [x] **LE MIME EST CONFIÉ À NODEMAILER**, par `streamTransport` + `buffer: true`. *Le construire
+      à la main serait l'erreur du débutant : un sujet accentué demande un encoded-word, un corps
+      texte ET HTML un `multipart/alternative` avec sa frontière, une ligne trop longue un
+      repliement. Nodemailer sait tout cela, et il est déjà là.* **La bascule tient alors en deux
+      lignes** — c'est le signe que la couture est au bon endroit.
+
+- [x] **`googleapis` EST IMPORTÉ DYNAMIQUEMENT.** Il embarque les descriptions de plusieurs
+      centaines d'API Google ; l'importer en tête le chargerait **à chaque démarrage**, y compris
+      quand le transport reste `smtp` — c'est-à-dire par défaut, donc presque toujours.
+
+- [x] **EN MODE API, `verify()` DE NODEMAILER NE DIRAIT RIEN D'UTILE** : il ouvrirait une session
+      SMTP, c'est-à-dire éprouverait un chemin que le serveur n'emprunte plus.
+
+  > **IL POURRAIT MÊME RÉUSSIR LÀ OÙ L'API ÉCHOUE.** *Après une réduction de portée à
+  > `gmail.send`, SMTP serait refusé et l'API marcherait : le contrôle dirait « KO » sur un envoi
+  > qui fonctionne. Un contrôle qui mesure autre chose que le chemin réel est pire qu'aucun.*
+
+- [x] **La sonde échange donc le jeton, puis DEMANDE À GOOGLE les portées réellement accordées**
+      *(`getTokenInfo`)*, au lieu de les supposer d'après ce que le code a demandé un jour.
+
+### DEUX MOTIFS NOUVEAUX, ET LEUR DISTINCTION EST LE FOND DU SUJET
+
+| Motif | Ce qui se passe | Ce qu'il faut faire |
+|---|---|---|
+| `jeton_expire` | le jeton ne s'échange plus | **réémettre** |
+| `portee_insuffisante` | il s'échange **parfaitement**, mais n'autorise pas l'envoi | **réautoriser** |
+| `jeton_non_echange` | Google répond sans rendre de jeton | lire la réponse |
+
+  > *Confondre les deux premiers ferait tourner en rond pendant des heures : réémettre un jeton
+  > dont la PORTÉE est le problème redonne exactement le même jeton insuffisant.*
+
+### MESURÉ, PAS SUPPOSÉ
+
+```
+MAIL_TRANSPORT=api  ->  ok: true | mode: oauth2 | transport: api
+                        portée accordée : https://mail.google.com/
+```
+
+- [x] **LES DEUX CHEMINS FONCTIONNENT AUJOURD'HUI**, puisque la portée actuelle couvre aussi
+      l'API. *C'est précisément ce qui rend l'ordre imposé par le porteur du projet — migrer,
+      éprouver par un envoi réel, PUIS réduire — exécutable sans fenêtre de panne.*
+
+- [x] **42 assertions au vert**, dont la bascule et son repli éprouvés **en SOUS-PROCESSUS**.
+
+  > **ET CE DÉTAIL N'EST PAS UNE COQUETTERIE.** *`config` est construite À L'IMPORT de `env.js`,
+  > une fois pour tout le processus. Écrire `process.env.MAIL_TRANSPORT = 'api'` dans le test ne
+  > changerait RIEN : le module est déjà chargé, et l'assertion passerait au vert en croyant
+  > avoir basculé. Même précédent que `modeAvec()`, et même piège.*
+
+- [x] **Le repli éprouvé aussi** : demander `api` sans les trois `GOOGLE_OAUTH_*` **redescend sur
+      SMTP**, qui sait s'authentifier par mot de passe. *Sans ce garde-fou, une configuration
+      incomplète produirait une erreur d'authentification obscure alors que la cause est ailleurs.*
+
+- [x] **Les 15 vulnérabilités signalées par npm sont PRÉEXISTANTES** : aucune n'implique
+      `googleapis` ni ses dépendances, mesuré paquet par paquet. *Une critique parmi elles reste à
+      traiter, indépendamment de ce travail.*
+
+### CE QUI RESTE, ET L'ORDRE N'EST PAS NÉGOCIABLE
+
+- [ ] **1. POSER `MAIL_TRANSPORT=api`** et redémarrer. *Sur le VPS, `docker compose restart` NE
+      RELIT PAS `env_file` : il faut `up -d --force-recreate api`. Leçon déjà payée — un
+      redémarrage qui ne relit rien laisse croire la bascule faite.* Le champ `transport` de
+      `/api/health/envoi` la rend vérifiable de l'extérieur.
+
+- [ ] **2. UN ENVOI RÉEL depuis `/admin/moderation`**, et le constater reçu. **Geste du porteur du
+      projet.**
+
+- [ ] **3. SEULEMENT ENSUITE, réduire la portée à `gmail.send` et réautoriser.**
+
+  > **APRÈS CETTE RÉDUCTION, SMTP SERA REFUSÉ : LE REPLI DISPARAÎT AVEC ELLE.** *C'est la seule
+  > étape irréversible de la série, et c'est pourquoi elle vient en dernier.*
