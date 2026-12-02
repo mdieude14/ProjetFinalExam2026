@@ -19714,3 +19714,233 @@ l'extérieur**, c'est-à-dire depuis le poste et non depuis le serveur.
       supprimer un dossier non vide — vérification faite avant, et filet s'il s'était trompé.
       Les deux vrais `Caddyfile` intacts *(7142 et 6048 octets)*, et le dépôt n'a rien vu
       changer : git ignore les dossiers vides.
+
+---
+
+## 16.17 — Le dépôt est public, et le poste a dit non trois fois avant de dire oui  `VÉRIFIÉ`
+
+### LA QUESTION DE LA VISIBILITÉ, MESURÉE PLUTÔT QUE RENVOYÉE
+
+Le porteur du projet avait laissé le marqueur `[public/privé]` non rempli dans ses consignes. La
+question était pourtant décidable sans lui.
+
+- [x] **Les DEUX dépôts sont PUBLICS**, mesuré par une requête anonyme à l'API de GitHub :
+      `200` pour `ProjetFinalExam2026` comme pour `Portfolio2k25`.
+
+  > *Interroger GitHub sur un dépôt que GitHub héberge déjà, et vers lequel le push venait
+  > d'être autorisé, ne lui apprend rien. Renvoyer la question aurait coûté une journée pour
+  > une information disponible en une requête.*
+
+- [x] **La consigne conditionnelle s'appliquait donc** : retirer de `docs/SUIVI.md` le nom de
+      machine, l'adresse IP et le domaine de l'hébergeur.
+
+### L'EXPOSITION DÉPASSAIT LE JOURNAL, ET LA DIFFÉRENCE EST DE NATURE
+
+| Fichier | Occurrences | Nature |
+|---|---|---|
+| `docs/SUIVI.md` | 8 + 9 + 10 | **du texte** — remplaçable sans rien casser |
+| `server/scripts/propager-jeton-gmail.mjs` | 2 + 2 + 1 | **`const HOTE = 'root@…'`** — une constante fonctionnelle |
+| `server/scripts/transferer-n8n.mjs` | 2 | idem |
+| `docker/n8n/workflows/*.json` *(4 fichiers)* | 1 à 2 chacun | adresses **figées à la génération** des flux |
+| `docker/n8n/hostinger/Caddyfile.nom-unique` | 3 | configuration du relais |
+| `client/tests/confidentialite.mjs` | 1 | **le motif qui INTERDIT** — à conserver |
+
+  > **RETIRER LE TEXTE NE FERME PAS L'EXPOSITION.** *Les scripts et les flux portent ces valeurs
+  > parce qu'ils s'en servent : les remplacer par un marqueur casserait le déploiement et les
+  > webhooks. Il faut les déplacer vers des variables d'environnement — un vrai travail, pas un
+  > remplacement de texte. Et la dernière occurrence doit RESTER : c'est la règle qui interdit
+  > aux pages publiques de porter ce domaine.*
+
+- [x] **24 remplacements dans le journal**, du plus spécifique au plus général — l'ordre EST la
+      correction : le motif du DOMAINE passé avant celui du NOM COMPLET aurait coupé ce
+      dernier en deux, et le second motif ne l'aurait plus trouvé. *Et en rédigeant ce
+      paragraphe, j'ai d'abord réécrit les deux valeurs en clair pour illustrer l'ordre :
+      documenter un retrait est une autre façon de le défaire.*
+
+- [x] **Trois fragments que la consigne ne nommait pas ont été traités avec** : la plage
+      d'adresses *(elle désigne le fournisseur)*, l'identifiant du VPS *(il ouvre le tableau de
+      bord)* et l'URL de ce tableau de bord. *Retirer le nom en laissant l'identifiant aurait
+      été un demi-geste.*
+
+- [x] **Contre-vérifié sur le fichier RELU DU DISQUE** : zéro occurrence pour les huit motifs,
+      19 717 lignes conservées, titre présent, et le diff ne touche que **20 lignes remplacées,
+      rien d'autre**.
+
+  > *Le contrôle « zéro occurrence » serait satisfait par un fichier vide. D'où le comptage des
+  > lignes et du titre dans le même souffle : établir que le fichier porte encore son contenu
+  > AVANT de se réjouir de ce qu'on n'y trouve plus.*
+
+- [ ] **CE GESTE NE TOUCHE PAS L'HISTORIQUE**, comme demandé. Les valeurs restent lisibles dans
+      les commits de novembre. *La page d'accueil du dépôt est propre ; `git log -p` ne l'est
+      pas. Une réécriture d'historique est un geste à part, qui invalide tous les clones.*
+
+### LE POSTE, ET TROIS REFUS AVANT UN OUI
+
+- [x] **Nettoyage autorisé : 2,41 Go → 5,02 Go**, soit **2,61 Go** récupérés sur `Temp` *(la
+      corbeille était déjà vide)*. **`Temp\claude` a été préservé** : c'est le dossier de travail
+      de la session en cours, et le vider aurait coupé la branche sur laquelle on est assis.
+
+- [x] **ET DÉMARRER DOCKER A REPRIS 2 Go DE DISQUE** : 5,02 → 2,96 Go, de nouveau sous le seuil.
+      *Le nettoyage n'a donc pas tenu une heure. Le gain a été mangé par WSL.*
+
+- [x] **« J'ai fermé Chrome » — il tournait encore**, mesuré : **35 processus, 1043 Mo**. Chrome
+      conserve des processus en arrière-plan quand l'option de poursuite est active.
+
+  > *Ce n'est pas une contradiction de bonne foi : l'icône disparaît, les processus restent. Mais
+  > un prérequis annoncé et non vérifié vaut un prérequis absent.*
+
+- [x] **ET « MÉMOIRE LIBRE » N'EST PAS « MÉMOIRE DISPONIBLE »**. `FreePhysicalMemory` a annoncé
+      **0,06 Go** juste après le démarrage de Docker, ce qui aurait fait conclure à une machine
+      morte ; la mémoire DISPONIBLE — celle que Windows peut reprendre au cache — était de
+      **0,78 Go**. Docker et WSL ne prenaient que ~520 Mo.
+
+  > **LE LANCEUR LIT `os.freemem()`, DONC LE MAUVAIS CHIFFRE.** *Son seuil de 2 Go se compare à
+  > une valeur qui sous-estime structurellement ce qui est utilisable. Le rappel reste utile,
+  > mais il crie plus tôt qu'il ne devrait.*
+
+- [x] **Mongo n'était pas à chercher : il redémarre avec Docker.** `sportsocial-mongo` *(mongo:8)*
+      était `Up` et `rs0` **PRIMARY** sans aucune intervention. *Ni service Windows, ni `mongod`
+      dans le PATH — la conclusion « Mongo n'est pas installé » aurait été fausse.*
+
+### LE RELAIS STRIPE, ET UN SECRET PÉRIMÉ QUI AURAIT ACCUSÉ LE CODE
+
+- [x] **Premier lancement mort sur-le-champ** : *« You have not configured API keys yet »*.
+
+- [x] **Relancé avec `STRIPE_SECRET_KEY` passée par l'ENVIRONNEMENT, jamais sur la ligne de
+      commande** — `argv` est lisible par tout processus de la machine. Vérifié au préalable que
+      la clé porte le préfixe de TEST et non celui de production.
+
+- [x] **ET SON SECRET DE SIGNATURE NE CORRESPONDAIT PAS À CELUI DE `server/.env`** : empreintes
+      `8a0da8a2…` contre `4f25dc35…`. Le fichier portait celui d'une session antérieure.
+
+  > **CE SEUL ÉCART AURAIT FAIT ÉCHOUER `test:paiement` SUR DES SIGNATURES INVALIDES**, c'est-à-
+  > dire sur un message accusant le code de vérification des webhooks. *Le test le documente
+  > lui-même à sa ligne 182 — l'avertissement existait, encore fallait-il le lire avant de
+  > lancer plutôt qu'après avoir vu rouge.*
+
+- [x] **Aligné, avec sauvegarde préalable et contre-vérification par empreinte** : 31 variables
+      toujours présentes dans le fichier après écriture. *Un `.env` réécrit à partir d'une
+      structure reconstruite perdrait ses commentaires et son ordre — un dégât invisible.*
+
+### L'INCIDENT QUI A DONNÉ RAISON AU LANCEUR, MOT POUR MOT
+
+Au redémarrage de l'API pour qu'elle relise le `.env` :
+
+```
+[DB] Connexion impossible : Server selection timed out after 10000 ms
+[nodemon] app crashed - waiting for file changes before starting...
+```
+
+- [x] **ET MONGO ÉTAIT VIVANT.** Mesuré dans la minute : `ping` à 1, `myState: 1`, membre annoncé
+      `localhost:27017`, port publié en IPv4 **et** IPv6. La base n'avait rien.
+
+- [x] **La cause est la saturation** : mémoire disponible **0,41 Go** à cet instant, avec Chrome,
+      Docker, Mongo, n8n, Vite et l'API en concurrence.
+
+  > **LE LANCEUR AVAIT ÉCRIT : « LES ÉCHECS NE NOMMENT JAMAIS LA MÉMOIRE ».** *Celui-ci a dit
+  > « connexion à la base impossible ». Sans la mesure faite dans la minute, j'aurais cherché un
+  > défaut de configuration Mongo — et l'aurais peut-être « corrigé ».*
+
+- [x] **Relancée, l'API est revenue en 6 secondes**, base `connecte`. *Un incident transitoire,
+      donc, et c'est bien ce qui le rend dangereux : il ne laisse aucune trace de sa cause.*
+
+### LA CAMPAGNE COMPLÈTE, ET LES TROIS DÉFAUTS QU'ELLE A TROUVÉS DANS MON PROPRE TRAVAIL
+
+**41 suites lancées, 2271/2277 vérifications, 6 suites en échec.** Et la leçon n'est pas dans le
+total : elle est dans la répartition de ces six.
+
+- [x] **DEUX ARRÊTS DE SESSION ONT EMPORTÉ LA CAMPAGNE AVANT ELLE.** La première tentative n'a
+      rien lancé *(l'API était en pleine fenêtre de redémarrage nodemon à l'instant du contrôle)* ;
+      la seconde est morte après `[1/41] … 73/73`, en emportant l'API, Vite et le relais Stripe,
+      tous enfants de la session.
+
+  > **D'OÙ LE TROISIÈME LANCEMENT EN PROCESSUS DÉTACHÉ** *(`Start-Process`, non enfant de la
+  > session)*. *Une campagne de quarante minutes ne peut pas dépendre de la durée de vie du
+  > processus qui l'a lancée. Trois tentatives pour comprendre que le problème n'était pas la
+  > campagne mais son attachement.*
+
+#### 1. MES DEUX SUITES ÉTAIENT INVISIBLES AU LANCEUR
+
+| | sonde d'envoi | pages de confidentialité |
+|---|---|---|
+| Ce que leur journal disait | `32/32 au vert` | `46/46 au vert` |
+| Leur code de sortie | **0** | **0** |
+| Ce que le lanceur a conclu | **ÉCHEC**, score `—` | **ÉCHEC**, score `—` |
+
+- [x] **La cause** : `lireScore()` *(l.819)* extrait le score par
+      `/(\d+)\/(\d+) vérifications réussies/`, et la décision est
+      `if (code === 0 && score)`. Mes deux suites écrivaient « au vert » : **score illisible,
+      donc échec.**
+
+- [x] **ET LE PLUS GRAVE N'EST PAS LE FAUX ÉCHEC.** Leurs **78 vérifications étaient ABSENTES du
+      total** de 2271/2277.
+
+  > **UNE SUITE QUE LE LANCEUR NE SAIT PAS LIRE NE PROTÈGE PERSONNE.** *Elle figure au registre,
+  > elle s'exécute, ses assertions passent — et son résultat ne compte pas. C'est un faux vert
+  > d'une espèce nouvelle : non pas une mesure fausse, mais une mesure juste que personne ne
+  > relève. Le libellé exact, accents compris, fait partie du contrat du lanceur.*
+
+- [x] **Corrigé et vérifié en appliquant le regex du lanceur à la sortie réelle** : 46/46 et 32/32
+      **LISIBLES**, code 0.
+
+#### 2. MA PAGE VIOLAIT UNE RÈGLE DU PROJET
+
+- [x] **`test:cadratins` a trouvé 3 tirets cadratins séparateurs dans le texte livré**, tous dans
+      ma page de confidentialité : *« personne — pas même l'administrateur — ne peut le relire »*
+      et *« facultatif — au premier rang duquel votre position »*.
+
+- [x] **Deux passages réécrits sans perdre le sens.** Après reconstruction : **0 faute sur 11
+      tirets analysés**, et les **10 marqueurs légitimes** du back-office préservés. 9/9.
+
+  > *Le scanner lit le PAQUET DE PRODUCTION et non les sources, et il s'éprouve lui-même sur cinq
+  > témoins avant de juger — dont « le scanner ne sait pas lire un commentaire », qui justifie ce
+  > choix de conception. C'est la même discipline que les témoins de l'analyseur de routage, et
+  > elle m'a pris en défaut aussi sûrement.*
+
+#### 3. LES TROIS AUTRES, ET LA DIFFÉRENCE ENTRE UN ALÉA ET UN DÉFAUT
+
+| Suite | En campagne | Relancée SEULE | Verdict |
+|---|---|---|---|
+| Navigateur — écrans premium | 17/18 | **18/18** | effet d'enchaînement |
+| Navigateur — carte | 30/34, *0 tuile, 0 marqueur* | **50/50**, *12 tuiles, 3 marqueurs* | effet d'enchaînement |
+| Navigateur — paiement réel | 15/15 puis INTERROMPU | **15/15 puis INTERROMPU** | **défaut réel** |
+
+- [x] **Le lanceur avait prédit les deux premiers, dans son propre code** : *« chaque suite
+      navigateur ferme Chromium, mais le système met un instant à rendre la mémoire et les
+      sockets. Enchaînées sans répit, la quatorzième expire au premier `page.goto` […] le symptôme
+      accuse l'application ; la cause est la machine. »*
+
+- [ ] **ET LE PAIEMENT ÉCHOUE AUSSI SEULE, MAIS CE N'EST PAS LE CODE DE COACHCONNECT.** Ses 15
+      vérifications passent **toutes**, session Checkout créée et page Stripe chargée comprises.
+      Elle expire ensuite sur un sélecteur de la page **EXTERNE** de Stripe :
+
+  ```
+  waiting for locator('#payment-method-accordion-item-title-card')
+  ```
+
+  > **LE TEST DÉPEND DU DOM D'UN TIERS, QUI A CHANGÉ SANS NOUS PRÉVENIR.** *Stripe ne doit rien à
+  > nos sélecteurs. Un test qui s'appuie sur la structure interne d'une page externe mesure autant
+  > les décisions de design de Stripe que notre propre code.*
+
+- [x] **ÉTABLI INDÉPENDANT DE CETTE BRANCHE** : `git diff --stat main...pages-confidentialite`
+      touche 8 fichiers, et **zéro** contenant `stripe`, `paiement`, `payment`, `carte` ou
+      `premium`. Le défaut est antérieur et ailleurs.
+
+- [ ] **NON CORRIGÉ, ET C'EST VOULU** : un vrai défaut se décrit et s'arbitre. *Deux voies
+      possibles — rendre le clic conditionnel (l'accordéon n'est pas rendu quand un seul moyen de
+      paiement existe), ou arrêter la suite au chargement de la page Stripe, au motif que le DOM
+      d'un tiers n'est pas notre contrat. La première garde la couverture, la seconde garde la
+      stabilité.*
+
+### CE QUI RESTE OUVERT
+
+- [ ] **La fusion vers `main` attend**, la condition posée étant que la campagne passe **en
+      entier**. Après mes trois corrections, cinq des six échecs sont résolus ; le sixième est
+      préexistant et externe.
+
+- [ ] **ET UNE NOUVELLE CAMPAGNE NE GARANTIT PAS 41/41** : les effets d'enchaînement sur
+      « premium » et « carte » dépendent de la machine, pas du code. **Chrome occupait 2 144 Mo
+      sur 7,7 Go** pendant toute la campagne, pour un seuil annoncé à 2 Go de libre.
+
+- [ ] **L'exposition dans les scripts et les flux n8n reste à traiter** *(variables
+      d'environnement)*, et **l'historique git porte toujours les valeurs retirées du journal**.
