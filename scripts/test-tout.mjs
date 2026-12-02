@@ -822,6 +822,46 @@ function lireScore(sortie) {
     : null;
 }
 
+/**
+ * Ramasse ce qu'une suite DÉCLARE ELLE-MÊME ne pas avoir couvert.
+ *
+ * POURQUOI CE MÉCANISME EXISTE, ET IL FERME UN TROU RÉEL.
+ *
+ * Ce lanceur n'affiche la sortie que des suites EN ÉCHEC. Une suite qui
+ * renonce proprement à une partie de son parcours — parce qu'un service tiers
+ * a changé, par exemple — rend donc 0, s'affiche au vert, et sa renonciation
+ * est INVISIBLE. Le total reste exact et cesse de regarder une partie du code.
+ *
+ *   C'est le « 2106/2106 » du 4 novembre, par une autre porte : non plus une
+ *   mesure absente du registre, mais une mesure qui s'est retirée en silence.
+ *
+ * Une suite écrit donc `NON-COUVERT: <quoi>` sur sa sortie, suivi au besoin de
+ * lignes indentées, et ce qu'elle déclare remonte dans « CE QUE CE TOTAL NE
+ * COUVRE PAS » — imprimé à CHAQUE campagne, échec ou non.
+ *
+ * Premier usage : `test:paiement`, quand le formulaire de carte de Stripe
+ * devient inaccessible et que 31 vérifications de notre code ne sont pas
+ * jouées.
+ */
+function lireNonCouvert(sortie) {
+  const MARQUE = 'NON-COUVERT:';
+  const lignes = String(sortie ?? '').split('\n');
+  const blocs = [];
+
+  for (let i = 0; i < lignes.length; i += 1) {
+    const depart = lignes[i].indexOf(MARQUE);
+    if (depart < 0) continue;
+
+    let bloc = lignes[i].slice(depart + MARQUE.length).trim();
+    // Les lignes suivantes appartiennent au bloc tant qu'elles sont indentées.
+    for (let j = i + 1; j < lignes.length && /^\s{4,}\S/.test(lignes[j]); j += 1) {
+      bloc += `\n${lignes[j].replace(/\s+$/, '')}`;
+    }
+    blocs.push(bloc);
+  }
+  return blocs;
+}
+
 async function principal() {
   console.log('\n===========================================================');
   console.log('  VÉRIFICATION DES PRÉREQUIS');
@@ -926,18 +966,25 @@ async function principal() {
       await new Promise((r) => setTimeout(r, suite.paquet === 'client' ? 4000 : 1000));
     }
 
+    // Ce que la suite déclare ne pas avoir couvert, RELEVÉ DANS LES DEUX CAS :
+    // une suite au vert peut très bien avoir renoncé à une partie du parcours.
+    const nonCouvert = lireNonCouvert(sortie);
+
     if (code === 0 && score) {
-      console.log(`${score.reussies}/${score.total}  (${secondes} s)`);
+      console.log(
+        `${score.reussies}/${score.total}  (${secondes} s)` +
+          (nonCouvert.length ? '  ⚠ couverture réduite' : '')
+      );
       totalReussies += score.reussies;
       totalVerifications += score.total;
-      bilan.push({ ...suite, ok: true, score });
+      bilan.push({ ...suite, ok: true, score, nonCouvert });
     } else {
       console.log(`ÉCHEC  (${secondes} s)`);
       if (score) {
         totalReussies += score.reussies;
         totalVerifications += score.total;
       }
-      bilan.push({ ...suite, ok: false, score, sortie });
+      bilan.push({ ...suite, ok: false, score, sortie, nonCouvert });
     }
   }
 
@@ -1077,6 +1124,18 @@ async function principal() {
       `${absentes.length} suite(s) sur ${SUITES.length} N’ONT PAS ÉTÉ LANCÉES : ${absentes.join(', ')}.\n` +
         '      Ce total est donc partiel.'
     );
+  }
+
+  /* ---- Ce que les suites DÉCLARENT elles-mêmes ne pas avoir couvert ---- */
+  /*
+   * Les limites ci-dessus sont écrites ici, une fois pour toutes, et valent
+   * pour toute campagne. Celles-ci viennent des suites elles-mêmes, à CE
+   * lancement : une suite qui a renoncé à une partie de son parcours le dit
+   * par une ligne `NON-COUVERT:`, et sa renonciation remonte ici même quand
+   * elle s'est affichée au vert — voir `lireNonCouvert()`.
+   */
+  for (const ligne of bilan.flatMap((b) => b.nonCouvert ?? [])) {
+    limites.push(ligne);
   }
 
   console.log('\n  CE QUE CE TOTAL NE COUVRE PAS :');

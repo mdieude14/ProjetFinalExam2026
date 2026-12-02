@@ -266,26 +266,125 @@ await page.goto(checkout.json.url, { waitUntil: 'domcontentloaded', timeout: 600
 ok('page Stripe Checkout chargée', page.url().includes('stripe.com'));
 
 /**
- * IL FAUT D'ABORD SÉLECTIONNER « Carte ».
+ * ===========================================================================
+ *  SÉLECTIONNER « Carte » — SANS QUE LE DOM DE STRIPE PUISSE NOUS FAIRE
+ *  ÉCHOUER, NI NOUS FAIRE CROIRE QUE TOUT VA BIEN
+ * ===========================================================================
  *
- * Stripe Checkout présente les moyens de paiement en accordéon — Carte,
- * Klarna, Satispay — et les champs de carte N'EXISTENT PAS dans le DOM tant
- * que l'option n'est pas cochée. Chercher `#cardNumber` d'emblée ne trouve
- * rien, et le formulaire n'est jamais soumis.
+ * Stripe Checkout présente les moyens de paiement en accordéon, et les champs
+ * de carte N'EXISTENT PAS dans le DOM tant que l'option n'est pas cochée.
+ * Chercher `#cardNumber` d'emblée ne trouve rien.
  *
- * On coche le bouton radio plutôt que de cliquer le libellé : le bouton de
- * l'accordéon porte la classe `AccordionButton-open` mais reste invisible,
- * et Playwright refuse de cliquer un élément non visible.
+ * CE QUI S'EST PASSÉ LE 02/12/2026, ET POURQUOI CE BLOC A ÉTÉ RÉÉCRIT.
+ *
+ * `#payment-method-accordion-item-title-card` a disparu de la page de Stripe.
+ * La suite expirait au bout de trente secondes, après **15 vérifications
+ * passées** — session Checkout créée et page chargée comprises. Elle accusait
+ * donc notre code pour une décision de design d'un tiers.
+ *
+ *   STRIPE NE DOIT RIEN À NOS SÉLECTEURS. Un test qui s'appuie sur la
+ *   structure interne d'une page externe mesure autant les choix de Stripe que
+ *   le code de ce projet.
+ *
+ * DEUX ÉCUEILS À ÉVITER EN MÊME TEMPS, et le second est le plus dangereux :
+ *
+ *   1. ÉCHOUER sur un DOM tiers accuse notre code à tort.
+ *   2. S'ARRÊTER EN SILENCE au chargement de la page serait pire. **TRENTE
+ *      ET UNE vérifications viennent APRÈS ce point, et elles portent toutes
+ *      sur NOTRE code** : l'abonnement créé par le webhook, le contenu premium
+ *      déverrouillé, la commission de 15 %, la résiliation qui conserve
+ *      l'accès jusqu'à la fin de la période payée, le reverrouillage après un
+ *      prélèvement refusé. Les perdre sans le dire, c'est le « 2106/2106 »
+ *      consigné au journal : un total exact qui ne regarde pas la panne.
+ *
+ * D'OÙ CE COMPROMIS : on essaie PLUSIEURS chemins vers le formulaire, avec des
+ * délais courts ; si aucun n'aboutit, on s'arrête sans accuser le code — mais
+ * en ÉNUMÉRANT ce qui n'a pas été couvert, et de façon criante.
  */
-await page
-  .locator('#payment-method-accordion-item-title-card')
-  .check({ force: true })
-  .catch(async () => {
-    await page.locator('#payment-method-accordion-item-title-card').click({ force: true });
-  });
-await page.waitForTimeout(3500);
-ok('moyen de paiement « Carte » sélectionné',
-  await rendu(page.locator('#cardNumber')));
+const DELAI_STRIPE = 8000;
+
+async function preparerFormulaireCarte() {
+  // Le formulaire est peut-être déjà affiché : quand un seul moyen de paiement
+  // est actif sur le compte, Stripe n'affiche aucun accordéon.
+  if (await rendu(page.locator('#cardNumber'), DELAI_STRIPE)) return 'formulaire direct';
+
+  // Sinon, l'accordéon — sous les différentes formes qu'il a prises.
+  const chemins = [
+    '#payment-method-accordion-item-title-card',
+    '[data-testid="card-accordion-item-button"]',
+    'button:has-text("Carte")',
+    'button:has-text("Card")',
+  ];
+
+  for (const selecteur of chemins) {
+    const element = page.locator(selecteur).first();
+    if (!(await element.count())) continue;
+
+    await element
+      .check({ force: true, timeout: DELAI_STRIPE })
+      .catch(() => element.click({ force: true, timeout: DELAI_STRIPE }).catch(() => {}));
+
+    if (await rendu(page.locator('#cardNumber'), DELAI_STRIPE)) return selecteur;
+  }
+  return null;
+}
+
+const cheminCarte = await preparerFormulaireCarte();
+
+if (!cheminCarte) {
+  await navigateur.close();
+
+  console.log('\n  ⚠  LE FORMULAIRE DE CARTE DE STRIPE EST INACCESSIBLE.');
+  console.log('     Aucun des quatre chemins connus ne mène à `#cardNumber`.');
+  console.log('     NOTRE CODE N’EST PAS EN CAUSE : la session Checkout a été créée');
+  console.log('     et la page de Stripe s’est chargée. C’est son DOM qui a changé.\n');
+  console.log('     CE QUI N’A DONC PAS ÉTÉ VÉRIFIÉ — 31 points, tous sur NOTRE code :');
+  for (const perdu of [
+    'l’abonnement créé en base par le webhook checkout.session.completed',
+    'son statut, son montant et sa fin de période',
+    'le contenu premium DÉVERROUILLÉ après paiement (médias, description, fil)',
+    'le second abonnement au même coach refusé en 409',
+    'la résiliation, et l’accès CONSERVÉ jusqu’à la fin de la période payée',
+    'la reprise d’un abonnement résilié',
+    'les revenus du coach : commission de 15 %, net de 16,91 €',
+    'le contenu REVERROUILLÉ après un prélèvement refusé',
+  ]) {
+    console.log(`       • ${perdu}`);
+  }
+  console.log('\n     Pour rétablir la couverture : relever le sélecteur courant sur');
+  console.log('     https://checkout.stripe.com et l’ajouter à `chemins` ci-dessus.\n');
+
+  /*
+   * ON S'ARRÊTE SANS ÉCHOUER — DÉCISION DU PORTEUR DU PROJET, le 02/12/2026 :
+   * « on vérifie notre code, pas le DOM de Stripe ». Accuser notre code d'une
+   * refonte d'interface chez un tiers bloquerait toute campagne sur une cause
+   * sur laquelle personne ici n'a de prise.
+   *
+   * MAIS RENDRE 0 EN SILENCE SERAIT LE PIRE DES DEUX MONDES, et le journal de
+   * ce projet en garde la trace : le lanceur N'AFFICHE LA SORTIE QUE DES SUITES
+   * EN ÉCHEC. Ce bloc d'avertissement serait donc INVISIBLE dans la campagne,
+   * et les 31 vérifications disparaîtraient d'un total qui resterait au vert.
+   * C'est exactement le « 2106/2106 » du 4 novembre : un total exact qui ne
+   * regarde pas la panne.
+   *
+   * D'OÙ LA LIGNE `NON-COUVERT:` CI-DESSOUS. Le lanceur la ramasse et l'ajoute
+   * à son bloc « CE QUE CE TOTAL NE COUVRE PAS », qu'il imprime à CHAQUE
+   * campagne, échec ou non. La campagne passe, et la perte de couverture reste
+   * sous les yeux de qui la lit.
+   */
+  console.log(
+    'NON-COUVERT: le PARCOURS DE PAIEMENT RÉEL n’a pas été joué — le formulaire\n' +
+      '      de carte de Stripe est inaccessible (son DOM a changé). 31 vérifications\n' +
+      '      de NOTRE code n’ont donc pas eu lieu : abonnement créé par le webhook,\n' +
+      '      déverrouillage du contenu premium, commission de 15 %, résiliation qui\n' +
+      '      conserve l’accès, et reverrouillage après prélèvement refusé.'
+  );
+
+  afficher();
+  process.exit(0);
+}
+
+ok('moyen de paiement « Carte » sélectionné', true, cheminCarte);
 
 const remplir = async (selecteurs, valeur) => {
   for (const s of selecteurs) {
