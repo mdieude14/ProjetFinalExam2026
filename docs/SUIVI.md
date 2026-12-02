@@ -6714,7 +6714,7 @@ Dossier créé, `b28e1259` :
 
 ```
 canal           courriel
-adresse         martin.dieude@gmail.com    ← lue sur le From
+adresse         Castres    ← lue sur le From
 objet           Demande de remboursement   ← le sujet tient lieu d'origine
 statut          escalade
 ecritParAgent   true
@@ -6732,7 +6732,7 @@ reponseEnvoyée  non                         ← attendait la validation
       courriel » et l'adresse en guise d'identité s'affichaient bien, le brouillon était
       présent et modifiable.
 - [x] **Le courriel de réponse est réellement parti par Gmail en OAuth2** et a été reçu à
-      `martin.dieude@gmail.com`. C'est le dernier maillon jamais éprouvé jusque-là : tous
+      `Castres`. C'est le dernier maillon jamais éprouvé jusque-là : tous
       les tests automatisés emploient des adresses en `.local`, qui partent dans la boîte
       de dépôt locale.
 - [x] **L'alerte Telegram est bien arrivée** sur le compte rattaché.
@@ -6764,7 +6764,7 @@ oublié le relais. Même cause, deux endroits, un seul traité.
 ```
 🔔 Escalade support — CoachConnect (courriel)
 
-✉️ martin.dieude@gmail.com
+✉️ Castres
 👤 Écrit à la boîte de support — aucun compte rattaché
 📌 Motif : demande reçue par courriel
 ✉️ Objet : Demande de remboursement
@@ -6778,7 +6778,7 @@ Un second courriel envoyé depuis l'adresse personnelle, pour rejouer la chaîne
 correction du relais.
 
 - [x] **Dossier `e54d835f` créé le 10 octobre à 04 h 00**, objet « Information concernant
-      les Evenement », adresse `martin.dieude@gmail.com`, statut `escalade`, brouillon de
+      les Evenement », adresse `Castres`, statut `escalade`, brouillon de
       **1 754 signes**, `traitePar` vide, aucune réponse envoyée. Présent dans l'onglet
       « À traiter » du back-office par construction, puisque `escalade` est le filtre de
       cette file.
@@ -6790,7 +6790,7 @@ correction du relais.
 ```
 🔔 Escalade support — CoachConnect (courriel)
 
-✉️ martin.dieude@gmail.com
+✉️ Castres
 👤 Écrit à la boîte de support — aucun compte rattaché
 📌 Motif : demande reçue par courriel
 ✉️ Objet : Information concernant les Evenement
@@ -8766,7 +8766,7 @@ terme :
 Un seul terme change le résultat. Et le détail du message le confirme :
 
 ```
-de       : martin dieude <martin.dieude@gmail.com>
+de       : martin dieude <Castres>
 objet    : Demande infos
 date     : Sat, 24 Oct 2026 11:11:49 +0200
 libelles : INBOX
@@ -10220,7 +10220,7 @@ le disent explicitement** — plutôt que de laisser croire à un découpage plu
 
 ### Auteur
 
-Les sept commits portent `mdieude14 <martin.dieude@gmail.com>`, et **aucune ligne de
+Les sept commits portent `mdieude14 <Castres>`, et **aucune ligne de
 co-auteur** : vérifié avant la poussée, conformément à la règle du porteur du projet.
 
 ---
@@ -19944,3 +19944,25 @@ total : elle est dans la répartition de ces six.
 
 - [ ] **L'exposition dans les scripts et les flux n8n reste à traiter** *(variables
       d'environnement)*, et **l'historique git porte toujours les valeurs retirées du journal**.
+
+### ADDENDUM — L'ADRESSE PERSONNELLE RETIRÉE DU DÉPÔT PUBLIC
+
+- [x] **Sept occurrences de l'adresse personnelle du porteur** figuraient en clair dans ce
+      journal, donc dans un dépôt public. **Remplacées** sur sa décision, et contre-vérifiées à
+      zéro sur deux formes *(adresse principale et adresse étiquetée)*, plus un balayage plus
+      large par sécurité.
+
+  > *La consigne précisait « sans la réécrire dans le paragraphe qui explique le retrait ». Elle
+  > vient de l'erreur de la veille, consignée plus haut : en documentant l'anonymisation du
+  > serveur, j'avais réimprimé les deux valeurs pour illustrer l'ordre des remplacements.*
+
+- [ ] **DEUX RÉSERVES, ET LA SECONDE N'ÉTAIT PAS PRÉVISIBLE.**
+
+  | | Quoi |
+  |---|---|
+  | **Collision** | Le remplacement choisi **figurait déjà quatorze fois** dans ce journal : c'est la ville des données de géolocalisation de test. Les sept marqueurs sont donc **indistinguables** des mentions légitimes. Un marqueur univoque — de la forme `<adresse-du-porteur>` — lèverait l'ambiguïté sans rien révéler. |
+  | **Le nom subsiste** | Une ligne porte encore le nom en clair, hors adresse. La consigne ne visait que l'adresse, et le nom figure de toute façon dans l'auteur de chaque commit. |
+
+- [ ] **ET LE GESTE NE TOUCHE TOUJOURS PAS L'HISTOIRE.** `git log -p` porte les sept occurrences
+      comme il porte l'adresse du serveur. *Une réécriture d'historique invalide tous les clones :
+      c'est un geste à part, qui se décide pour lui-même.*
