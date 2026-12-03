@@ -517,13 +517,57 @@ ok('condition réunie : les sources du serveur sont lisibles',
   sourcesServeur.length > 20, `${sourcesServeur.length} fichier(s)`);
 
 /*
- * AUCUN APPEL À L'API GMAIL DEPUIS LE SERVEUR. L'envoi passe par SMTP, qui ne
- * sait que déposer un message. Un appel à l'API ouvrirait la lecture et la
- * suppression, que la portée autorise désormais.
+ * LA SEULE MÉTHODE GMAIL AUTORISÉE EST `users.messages.send`.
+ *
+ * CETTE VÉRIFICATION A REMPLACÉ « AUCUN APPEL À L'API GMAIL DANS TOUT LE
+ * SERVEUR », DEVENUE MENSONGÈRE LE JOUR OÙ LE TRANSPORT PAR L'API EST ARRIVÉ.
+ * L'ancienne cherchait l'URL littérale `gmail.googleapis.com` ; le serveur
+ * passe désormais par la bibliothèque `googleapis`, qui construit cette URL
+ * en interne. Le motif ne trouvait donc plus rien, et l'assertion passait au
+ * vert en jurant l'inverse de la vérité.
+ *
+ * UN GARDE-FOU VIDÉ EST PIRE QU'UN GARDE-FOU ABSENT, parce qu'il clôt la
+ * question : personne ne revient vérifier ce qu'un test affirme déjà.
+ *
+ * L'INQUIÉTUDE QU'ELLE PROTÉGEAIT, ELLE, N'A PAS BOUGÉ D'UN POUCE. L'objet
+ * rendu par `googleapis` expose `messages.list`, `messages.get` et `.trash`
+ * exactement comme `messages.send` : rien dans son type ne distingue l'envoi
+ * de la lecture. C'est donc l'USAGE qu'il faut contraindre, et non l'existence
+ * de l'appel — qui est maintenant une décision assumée du projet.
  */
-const appelsGmail = sourcesServeur.filter((f) => /gmail\.googleapis\.com|googleapis\.com\/gmail/.test(f.texte));
-ok('**aucun appel à l’API Gmail dans tout le serveur**',
-  appelsGmail.length === 0, appelsGmail.map((f) => f.nom).join(', ') || 'aucun');
+const METHODE_GMAIL = /users\.[a-zA-Z]+\.[a-zA-Z]+|users\.(?:watch|stop)\b/g;
+const fichiersGmail = sourcesServeur.filter((f) => /googleapis/i.test(f.texte));
+const methodesGmail = [...new Set(
+  fichiersGmail.flatMap((f) => f.texte.match(METHODE_GMAIL) ?? []),
+)].sort();
+ok('**la seule méthode Gmail employée par le serveur est `users.messages.send`**',
+  JSON.stringify(methodesGmail) === JSON.stringify(['users.messages.send']),
+  methodesGmail.join(', ') || 'aucune');
+
+/*
+ * ET LES MÉTHODES DE LECTURE SONT NOMMÉMENT INTERDITES, dans TOUT le serveur —
+ * pas seulement dans les fichiers qui emploient la bibliothèque. Aucune n'y
+ * figure aujourd'hui, pas même dans un commentaire : le contrôle est donc
+ * gratuit, et il refuse d'avance le fichier qui appellerait Gmail autrement.
+ *
+ * SI UN JOUR IL TOMBE POUR UN MOT SANS RAPPORT, c'est le bon sens de l'erreur :
+ * il nomme le fichier, donc il se diagnostique en une minute. L'inverse — un
+ * motif si prudent qu'il ne voit plus rien — ne se diagnostique jamais.
+ */
+const MOTIFS_LECTURE = /messages\.list|messages\.get|threads\.|\.modify\b|history\.|users\.watch/;
+const capacitesLecture = sourcesServeur.filter((f) => MOTIFS_LECTURE.test(f.texte));
+ok('**aucune capacité de lecture de la boîte dans le serveur**',
+  capacitesLecture.length === 0, capacitesLecture.map((f) => f.nom).join(', ') || 'aucune');
+
+/*
+ * AUCUNE URL DE L'API GMAIL ÉCRITE À LA MAIN. Un `fetch` direct contournerait
+ * la première vérification, qui ne regarde que les fichiers employant la
+ * bibliothèque. C'est ce qui reste de l'ancienne assertion, et à cette place
+ * elle dit enfin quelque chose de vrai.
+ */
+const urlsGmail = sourcesServeur.filter((f) => /gmail\.googleapis\.com|googleapis\.com\/gmail\//.test(f.texte));
+ok('**aucune URL de l’API Gmail écrite à la main**',
+  urlsGmail.length === 0, urlsGmail.map((f) => f.nom).join(', ') || 'aucune');
 
 /*
  * AUCUNE CAPACITÉ DE SUPPRESSION, même inutilisée. La mise à la corbeille

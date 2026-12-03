@@ -20068,6 +20068,90 @@ MAIL_TRANSPORT=api  ->  ok: true | mode: oauth2 | transport: api
       `googleapis` ni ses dépendances, mesuré paquet par paquet. *Une critique parmi elles reste à
       traiter, indépendamment de ce travail.*
 
+### LE GARDE-FOU QUE CETTE MIGRATION A VIDÉ, ET QUE PERSONNE N'AURAIT VU TOMBER
+
+- [x] **`test:mot-de-passe` affirmait « aucun appel à l'API Gmail dans tout le serveur », et
+      cette affirmation est devenue FAUSSE le jour où ce transport est arrivé** — sans que la
+      suite passe au rouge une seule fois. Elle cherchait l'URL littérale `gmail.googleapis.com` ;
+      le code passe désormais par `googleapis`, qui la construit en interne.
+
+  > **UN GARDE-FOU VIDÉ EST PIRE QU'UN GARDE-FOU ABSENT, PARCE QU'IL CLÔT LA QUESTION.**
+  > *Personne ne revient vérifier ce qu'un test affirme déjà. Et celui-là défendait une propriété
+  > de sécurité : que cet identifiant ne puisse pas servir à lire la boîte.*
+
+- [x] **LA PRÉMISSE ÉTAIT CADUQUE, L'INQUIÉTUDE NE L'ÉTAIT PAS.** L'objet rendu par `googleapis`
+      expose `messages.list`, `messages.get` et `.trash` exactement comme `messages.send` : rien
+      dans son type ne distingue l'envoi de la lecture. *C'est donc l'USAGE qu'il faut contraindre,
+      et non l'existence de l'appel — devenue, elle, une décision assumée du projet.*
+
+- [x] **UNE ASSERTION REMPLACÉE PAR TROIS**, et le compte de la suite passe de 52 à 54 :
+
+  | Ce qu'elle vérifie | Périmètre |
+  |---|---|
+  | la seule méthode Gmail employée est `users.messages.send` | les fichiers qui emploient la bibliothèque |
+  | aucune méthode de lecture : `messages.list`, `messages.get`, `threads.`, `.modify`, `history.`, `users.watch` | **tout** le serveur |
+  | aucune URL de l'API Gmail écrite à la main | **tout** le serveur |
+
+- [x] **LA PREMIÈRE NOMME CE QU'ELLE TROUVE** (`-> users.messages.send`). *Un témoin qui affiche
+      sa mesure peut être pris en défaut ; un témoin qui dit « aucun » ne distingue pas « j'ai
+      cherché et rien trouvé » de « je ne cherche plus ».*
+
+- [x] **LES DEUX AUTRES VISENT TOUT LE SERVEUR, ET C'EST DÉLIBÉRÉ.** Aucun des six motifs n'y
+      figure aujourd'hui, pas même dans un commentaire : le contrôle est donc gratuit, et il refuse
+      d'avance le fichier qui appellerait Gmail par un autre chemin.
+
+  > *S'il tombe un jour sur un mot sans rapport, il nomme le fichier et se diagnostique en une
+  > minute. Un motif si prudent qu'il ne voit plus rien ne se diagnostique jamais.*
+
+- [x] **ET LE GARDE-FOU A ÉTÉ MIS EN DÉFAUT, PAS SEULEMENT ÉCRIT** : sept violations injectées —
+      les six méthodes plus un `fetch` direct — sont toutes attrapées, chacune des six par les deux
+      assertions à la fois, et `users.messages.send` seul passe.
+
+### UN SEUL CLIENT OAUTH POUR LIRE ET POUR ENVOYER, ET CE QUE LA RÉDUCTION DOIT ÉVITER
+
+- [x] **LE MÊME CLIENT GOOGLE SERT LES DEUX USAGES**, et c'est écrit en tête de `mail.service.js`
+      depuis le module 15 : *« un seul mécanisme pour lire la boîte et pour en envoyer, au lieu de
+      deux secrets de natures différentes pour le même compte »*. Mesuré : même identifiant
+      `ccGmailOAuth0001`, **deux jetons de rafraîchissement** — celui de l'API dans `api.env`,
+      celui de n8n dans sa base chiffrée.
+
+- [x] **ET n8n NE LIT PAS UN PEU** : 14 appels, dans trois flux.
+
+  | Flux | Appels Gmail |
+  |---|---|
+  | `agent-messagerie-tri` | 6 |
+  | `agent-courriel` | 5 |
+  | `agent-messagerie-corbeille` | 3 |
+
+  `messages.list`, `messages.get`, et `messages/{id}/modify` pour étiqueter. *Plus
+  `libeller-courriels-traites.mjs`, qui demande lui aussi `https://mail.google.com/`.*
+
+- [x] **IL Y A DONC DEUX GESTES DERRIÈRE « RÉDUIRE À `gmail.send` », ET UN SEUL EST SANS DANGER :**
+
+  | Geste | Effet |
+  |---|---|
+  | réautoriser **le jeton du serveur** en ne demandant que `gmail.send` | ce qu'on veut : le serveur perd la lecture, n8n garde son jeton intact |
+  | retirer les portées de lecture **de l'écran de consentement** du client Google | casse les 14 appels de n8n |
+
+  > **ET LE SECOND NE CASSERAIT RIEN LE JOUR MÊME.** *Le jeton déjà émis de n8n continuerait de
+  > fonctionner ; la panne n'arriverait qu'à sa première réautorisation, des semaines plus tard,
+  > sans lien visible avec sa cause. C'est le pire profil de panne possible — et il a été trouvé
+  > en vérifiant une phrase de la page de confidentialité, pas en relisant le code.*
+
+- [x] **DÉCISION DU PORTEUR DU PROJET (3 décembre)** : la réduction se fera **par la
+      réautorisation du jeton serveur, et par elle seule.** *Les portées déclarées dans la console
+      Google ne seront jamais retirées.*
+
+- [ ] **LA PAGE `/confidentialite` DIT ENCORE « cet accès ne sert qu'à envoyer »**, et elle porte
+      deux autres inexactitudes — dont une qui invite le visiteur à consulter *« dans les réglages
+      de sécurité de votre propre compte Google »* une autorisation posée sur le compte du SERVICE,
+      ce qu'il ne pourra jamais faire. **Texte corrigé rédigé et validé le 3 décembre ; publication
+      reportée au module 2, avec le reste.**
+
+  > *En revanche « il ne sert pas à lire VOTRE courrier » est exact et doit rester : c'est la boîte
+  > du service qui est lue, jamais celle du visiteur. Et Anthropic est déjà déclaré au tableau des
+  > prestataires — « Rédaction assistée des réponses d'assistance ».*
+
 ### CE QUI RESTE, ET L'ORDRE N'EST PAS NÉGOCIABLE
 
 - [ ] **1. POSER `MAIL_TRANSPORT=api`** et redémarrer. *Sur le VPS, `docker compose restart` NE
@@ -20078,7 +20162,10 @@ MAIL_TRANSPORT=api  ->  ok: true | mode: oauth2 | transport: api
 - [ ] **2. UN ENVOI RÉEL depuis `/admin/moderation`**, et le constater reçu. **Geste du porteur du
       projet.**
 
-- [ ] **3. SEULEMENT ENSUITE, réduire la portée à `gmail.send` et réautoriser.**
+- [ ] **3. SEULEMENT ENSUITE, réduire la portée à `gmail.send`** — **par la réautorisation du
+      jeton serveur, et par elle seule.** *Ne JAMAIS retirer les portées de lecture dans la console
+      Google : elles servent les 14 appels de n8n, qui lit la même boîte avec le même client.
+      Décision du porteur du projet le 3 décembre.*
 
   > **APRÈS CETTE RÉDUCTION, SMTP SERA REFUSÉ : LE REPLI DISPARAÎT AVEC ELLE.** *C'est la seule
   > étape irréversible de la série, et c'est pourquoi elle vient en dernier.*
