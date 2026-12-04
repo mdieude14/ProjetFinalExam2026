@@ -12,13 +12,18 @@
  * exactement le défaut qui a été signalé en recette, et il ne se voit qu'à
  * l'exécution.
  *
- * ELLE APPELLE NOMINATIM POUR DE VRAI. Un faux géocodeur passerait quelle que
- * soit l'implémentation et ne prouverait rien : les deux défauts trouvés
+ * ELLE GARDE UN APPEL RÉEL À NOMINATIM, ET UN SEUL. Un géocodeur entièrement
+ * simulé passerait quelle que soit l'implémentation : les deux défauts trouvés
  * pendant le développement — l'adresse en bloc et l'homonyme de commune —
- * viennent du comportement réel du service, pas du nôtre.
+ * viennent du comportement réel du service. Cet appel vérifie donc le CONTRAT
+ * du service, et s'il ne répond pas dans son budget de 4 s, il se DÉCLARE
+ * `NON-COUVERT:` au lieu de faire échouer la suite.
  *
- * ELLE EST DONC LENTE, ET C'EST NORMAL : la politique d'usage de Nominatim
- * impose une requête par seconde, et le service la respecte.
+ * LA LOGIQUE, ELLE, EST VÉRIFIÉE SUR RÉPONSES FIGÉES — repli sur la ville,
+ * refus de l'homonyme, absence de requête superflue — donc jouée à chaque
+ * campagne, quelle que soit la liaison réseau. Le bouchon ne répond qu'aux URL
+ * de Nominatim, et AUCUN interrupteur de simulation n'existe dans le code de
+ * production.
  *
  * LES ADRESSES SONT CHOISIES POUR ÊTRE DIFFICILES. « Paris » aurait
  * fonctionné du premier coup et masqué les deux pièges. Castres a un homonyme
@@ -124,13 +129,93 @@ await purger();
 
 section('Le service de géocodage');
 
+/*
+ * ------------------------------------------------------------------
+ *  1a — LE CONTRAT DE NOMINATIM : UN APPEL RÉEL, ET IL PEUT MANQUER
+ * ------------------------------------------------------------------
+ *
+ * POURQUOI ON GARDE UN APPEL RÉEL. Les deux défauts trouvés en développement
+ * — l'adresse traitée en bloc, l'homonyme de commune — viennent du
+ * comportement du service, pas du nôtre. Un géocodeur entièrement simulé
+ * passerait quelle que soit l'implémentation et ne verrait jamais Nominatim
+ * changer la forme de sa réponse.
+ *
+ * POURQUOI IL NE FAIT PLUS ÉCHOUER LA SUITE. Le 3 décembre 2026, la campagne
+ * complète a rendu 37/39 sur deux délais dépassés, et la même suite relancée
+ * seule a rendu 39/39. Le budget est de 4 s contre un serveur public gratuit :
+ * sur poste chargé il est dépassé, et l'échec accusait NOTRE code d'une
+ * latence réseau.
+ *
+ *   ON NE PEUT PAS TESTER UN TIERS ET LE TENIR POUR ACQUIS EN MÊME TEMPS.
+ *   Même décision que pour le DOM de Stripe le 2 décembre : ce qui dépend
+ *   d'autrui se DÉCLARE non couvert, il ne se compte pas en échec. Et il ne
+ *   disparaît pas en silence — le lanceur n'imprime que les suites rouges, et
+ *   une renonciation muette serait invisible.
+ */
 const complet = await geocoder({ adresse: 'Place Jean Jaurès', codePostal: '81100', ville: 'Castres' });
-ok('une adresse correcte rend un point',
-  complet?.type === 'Point' && Array.isArray(complet.coordinates),
-  complet ? complet.coordinates.map((n) => n.toFixed(4)).join(', ') : 'null');
-ok('le point est bien dans le Tarn',
-  complet && ecartKm(complet.coordinates, TARN) < 15,
-  complet ? `${ecartKm(complet.coordinates, TARN)} km du centre` : '—');
+
+if (complet === null) {
+  console.log(
+    'NON-COUVERT: le CONTRAT DE NOMINATIM n’a pas été vérifié — le service public\n' +
+      '      n’a rendu aucun point pour l’adresse de référence — délai dépassé, refus ou\n      réponse vide, le code ne les distingue pas. 2 vérifications n’ont donc\n' +
+      '      pas eu lieu : qu’une adresse complète rende un point, et que ce point\n' +
+      '      tombe bien dans le Tarn. La LOGIQUE du service, elle, reste intégralement\n' +
+      '      couverte ci-dessous, sur réponses figées.'
+  );
+} else {
+  ok('une adresse correcte rend un point',
+    complet?.type === 'Point' && Array.isArray(complet.coordinates),
+    complet.coordinates.map((n) => n.toFixed(4)).join(', '));
+  ok('le point est bien dans le Tarn',
+    ecartKm(complet.coordinates, TARN) < 15,
+    `${ecartKm(complet.coordinates, TARN)} km du centre`);
+}
+
+/*
+ * ------------------------------------------------------------------
+ *  1b — LA LOGIQUE DU SERVICE, SUR RÉPONSES FIGÉES
+ * ------------------------------------------------------------------
+ *
+ * CE QUI EST BOUCHONNÉ, ET CE QUI NE L'EST PAS. Le bouchon ne répond qu'aux
+ * URL de Nominatim ; tout le reste — dont les appels à notre propre API sur
+ * le port 5000 — passe au vrai `fetch`. La production n'est pas touchée : la
+ * suite importe `geocoder` dans son propre processus, donc aucun interrupteur
+ * de simulation n'existe dans `geocodage.service.js`, et aucun ne peut partir
+ * en production.
+ *
+ * LE PIÈGE EST DANS LE BOUCHON, ET C'EST TOUT L'INTÉRÊT. La requête
+ * « Castres » nue répond l'AISNE, à 691 km. La vraie protection du service
+ * n'est pas de reconnaître un mauvais point : c'est de NE JAMAIS POSER cette
+ * question tant qu'un code postal existe. On peut donc vérifier le mécanisme
+ * lui-même — la question n'a pas été posée — au lieu de mesurer une distance
+ * sur la réponse.
+ */
+const BASE_NOMINATIM = 'https://nominatim.openstreetmap.org/search';
+const VRAI_FETCH = globalThis.fetch;
+
+/** Réponses figées, par requête `q`. Toute requête absente rend une liste vide. */
+const REPONSES = new Map([
+  ['81100, Castres', [{ lon: '2.2417', lat: '43.6054', display_name: 'Castres, Tarn, France' }]],
+  // LE PIÈGE : si le service pose cette question, il reçoit l'homonyme.
+  ['Castres', [{ lon: '3.2400', lat: '49.8000', display_name: 'Castres, Aisne, France' }]],
+]);
+
+let requetesVues = [];
+
+globalThis.fetch = async (url, options) => {
+  const u = String(url);
+  if (!u.startsWith(BASE_NOMINATIM)) return VRAI_FETCH(url, options);
+
+  const q = new URL(u).searchParams.get('q');
+  requetesVues.push(q);
+
+  return new Response(JSON.stringify(REPONSES.get(q) ?? []), {
+    status: 200,
+    headers: { 'Content-Type': 'application/json' },
+  });
+};
+
+const retirerBouchon = () => { globalThis.fetch = VRAI_FETCH; };
 
 /*
  * LE CAS RÉEL DE LA RECETTE. « park Gourjade » est une faute de frappe pour
@@ -138,26 +223,73 @@ ok('le point est bien dans le Tarn',
  * plutôt que d'ignorer le morceau qu'il ne reconnaît pas. Sans repli, la
  * ville échouait avec l'adresse.
  */
+requetesVues = [];
 const fautif = await geocoder({ adresse: 'park Gourjade', codePostal: '81100', ville: 'Castres' });
 ok('**une adresse fautive ne fait pas perdre la ville**',
   fautif !== null && ecartKm(fautif.coordinates, TARN) < 15,
   fautif ? `${ecartKm(fautif.coordinates, TARN)} km du centre` : 'AUCUN POINT');
+ok('**et c’est bien le repli sur « code postal, ville » qui a joué**',
+  requetesVues.length === 2
+    && requetesVues[0] === 'park Gourjade, 81100, Castres'
+    && requetesVues[1] === '81100, Castres',
+  requetesVues.join(' | '));
 
 /*
  * LE PIÈGE DE L'HOMONYME. « Castres » seul renvoie Castres dans l'Aisne, à
  * 691 km. Le code postal est le seul désambiguïsateur : le service doit
  * refuser de retomber sur la ville nue tant qu'un code postal est fourni.
  */
+requetesVues = [];
 const homonyme = await geocoder({ adresse: 'rue totalement inexistante xyzq', codePostal: '81100', ville: 'Castres' });
 ok('**l’homonyme de l’Aisne n’est jamais retenu**',
   homonyme !== null && ecartKm(homonyme.coordinates, AISNE) > 300,
   homonyme ? `${ecartKm(homonyme.coordinates, AISNE)} km de Castres (Aisne)` : 'AUCUN POINT');
+ok('**la requête « Castres » nue n’est JAMAIS émise** — le bouchon y répondrait l’Aisne',
+  !requetesVues.includes('Castres'),
+  requetesVues.join(' | '));
 
+requetesVues = [];
 const sansRien = await geocoder({});
 ok('un lieu vide rend null, sans appel réseau', sansRien === null);
+ok('**et aucune requête n’est sortie** — mesuré, non supposé',
+  requetesVues.length === 0, `${requetesVues.length} requête(s)`);
 
+/*
+ * UNE COMMUNE INEXISTANTE REND `null`. Cette vérification ne prouvait rien
+ * tant qu'elle passait par le réseau : un `null` de délai dépassé est
+ * indistinguable d'un `null` de « rien trouvé ». Sur réponse figée, on sait
+ * que le service a bien répondu une liste VIDE.
+ */
+requetesVues = [];
 const introuvable = await geocoder({ ville: 'Zzzqqqxyz', codePostal: '99999' });
 ok('une commune inexistante rend null, pas une exception', introuvable === null);
+ok('**et c’est une réponse vide qui l’a produit**, non une panne',
+  requetesVues.length === 1 && requetesVues[0] === '99999, Zzzqqqxyz',
+  requetesVues.join(' | '));
+
+/*
+ * LE CAS QUI REND LE GARDE-FOU DÉTECTABLE, ET IL MANQUAIT.
+ *
+ * Les deux vérifications ci-dessus ne voient le garde-fou que s'il est
+ * SOLLICITÉ : tant que « 81100, Castres » répond, la ville nue n'est de toute
+ * façon jamais atteinte, et retirer la condition `if (!codePostal)` ne
+ * changerait rien d'observable. Un test qui ne peut pas échouer ne défend
+ * rien — c'est la leçon du garde-fou vidé du 2 décembre.
+ *
+ * Ici le code postal est introuvable : la ville nue est le SEUL recours
+ * possible. Le service doit préférer `null` à un point situé à 691 km, parce
+ * qu'un point faux ne se signale pas, alors qu'un point absent se voit.
+ */
+requetesVues = [];
+const codePostalFaux = await geocoder({ adresse: 'rue xyzq', codePostal: '81999', ville: 'Castres' });
+ok('**un code postal introuvable rend null, et NON la ville nue**',
+  codePostalFaux === null,
+  codePostalFaux ? `POINT RENDU : ${ecartKm(codePostalFaux.coordinates, AISNE)} km de l’Aisne` : 'null');
+ok('**et « Castres » n’a pas même été tentée en dernier recours**',
+  !requetesVues.includes('Castres'),
+  requetesVues.join(' | '));
+
+retirerBouchon();
 
 /* ================================================================== *
  *  2 — LA CRÉATION D'ÉVÉNEMENT
