@@ -20169,3 +20169,230 @@ MAIL_TRANSPORT=api  ->  ok: true | mode: oauth2 | transport: api
 
   > **APRÈS CETTE RÉDUCTION, SMTP SERA REFUSÉ : LE REPLI DISPARAÎT AVEC ELLE.** *C'est la seule
   > étape irréversible de la série, et c'est pourquoi elle vient en dernier.*
+
+## 16.19 — La campagne serveur au vert, et la mémoire libérée que Chrome a reprise avant moi  `VÉRIFIÉ` / `NAVIGATEUR EN ATTENTE`
+
+> **22 suites sur 41, 1666/1668, 4,6 minutes.** *Les 19 autres ouvrent un navigateur et attendent
+> une machine qui ne les fasse pas chronométrer elle-même.*
+
+### LE PARTAGE QUI A RENDU CETTE CAMPAGNE POSSIBLE
+
+- [x] **LES SUITES SE SÉPARENT PROPREMENT EN DEUX**, et le registre le dit déjà : `paquet: 'server'`
+      pour 22 suites qui ne lancent rien, `paquet: 'client'` pour 19 qui ouvrent Chromium. *Sous le
+      seuil de mémoire, les premières restent entièrement valides — ce sont les secondes qui
+      mesurent la machine au lieu de l'application.*
+
+- [x] **LE RELAIS STRIPE N'EST PAS UN PRÉREQUIS DES 22.** Mesuré plutôt que supposé : le rappel de
+      l'orchestrateur ne nomme que `test:paiement`, et `tests/stripe.mjs` ne contient **aucune**
+      signature HMAC — elle vérifie Stripe Connect, pas les webhooks. *Un service qu'on démarre
+      « au cas où » coûte de la mémoire et masque ce dont on dépend vraiment.*
+
+- [x] **n8n EST RESTÉ ARRÊTÉ**, et aucune suite serveur ne s'en est plainte. Son contrôle dans
+      l'orchestrateur porte `quoi: null` : c'est un rappel, pas un blocage.
+
+### CE QUE LA MÉMOIRE A VRAIMENT FAIT, ET CE QU'ELLE N'A PAS FAIT
+
+- [x] **ARRÊTER DISCORD A LIBÉRÉ 322 Mo, ET LA MÉMOIRE DISPONIBLE N'A PAS BOUGÉ.** 0,76 Go avant,
+      0,73 Go après. *Chrome est passé de 1873 à 2127 Mo dans le même intervalle : il a absorbé le
+      gain en temps réel.*
+
+  > **LIBÉRER DE LA MÉMOIRE SUR UN POSTE SATURÉ NE LA REND PAS DISPONIBLE — ÇA LA REDISTRIBUE.**
+  > *Un navigateur ouvert est un puits : il reprend ce qu'on lui laisse. Le seul geste qui compte
+  > est de le fermer, pas de faire de la place autour de lui.*
+
+- [x] **CE QUI S'EST RÉELLEMENT DÉTENDU, C'EST L'ENGAGEMENT** — 93 % → 89 %, soit 2,18 Go de marge
+      au lieu de 1,44. Et c'est cette marge-là, non la RAM disponible, qui a permis à Docker de
+      démarrer : **il a coûté 1 Go d'engagement et zéro mémoire disponible.**
+
+  | Mesure | Avant Discord | Après Discord | Après Docker |
+  |---|---|---|---|
+  | disponible | 0,76 Go | 0,82 Go | 0,81 Go |
+  | engagement | 93 % | 89 % | **94 %** |
+  | marge | 1,44 Go | 2,18 Go | 1,18 Go |
+
+  > *DEUX RESSOURCES, DEUX LECTURES. « Disponible » dit ce qu'un processus peut toucher tout de
+  > suite ; « engagement » dit ce que le système a promis et ne peut plus promettre deux fois. Une
+  > machine virtuelle se refuse sur le second bien avant de manquer du premier.*
+
+- [x] **ET LA MESURE ELLE-MÊME A FAILLI MENTIR DEUX FOIS.** `Get-Counter '\Memory\Available MBytes'`
+      échoue sur un Windows français — les compteurs y sont nommés en français — et un nom de
+      classe CIM erroné échoue aussi. *Dans les deux cas la mise en forme a imprimé « 0 Go », qui
+      n'était pas une mesure mais un `null` habillé en chiffre.* La voie fiable est
+      `Win32_PerfFormattedData_PerfOS_Memory`, indépendante de la langue.
+
+  > **UN ZÉRO QUI VIENT D'UNE ERREUR RESSEMBLE À UN ZÉRO MESURÉ.** *Une série de six échantillons
+  > distingue les deux en quinze secondes ; un échantillon unique, jamais — il variait de 0,70 à
+  > 0,83 Go d'une seconde à l'autre.*
+
+### LE RÉSULTAT, SUITE PAR SUITE
+
+- [x] **1666/1668, UN SEUL ÉCHEC**, et aucune suite n'a écrit de bloc `NON-COUVERT:` : le total ne
+      cache aucune partie abandonnée en silence.
+
+  | Suite | Résultat | Durée |
+  |---|---|---|
+  | Workflows — Telegram et courriel | 308/308 | 0,8 s |
+  | API — support automatisé | 134/134 | 33,8 s |
+  | API — messagerie | 109/109 | 20,5 s |
+  | Workflows — assistant de messagerie | 104/104 | 0,6 s |
+  | API — modération | 90/90 | 8,2 s |
+  | Exploitation — contrôles d'envoi et de flux | 82/82 | 1,2 s |
+  | Workflow — relève des escalades | 78/78 | 1,3 s |
+  | API — événements | 76/76 | 20,9 s |
+  | API — régression générale | 73/73 | 13,4 s |
+  | API — recherche | 64/64 | 11,9 s |
+  | API — réponse à une demande | 64/64 | 7,9 s |
+  | Canal — scrutage Telegram | 58/58 | 1,0 s |
+  | API — rattachement Telegram | 57/57 | 5,8 s |
+  | API — support par courriel | 57/57 | 2,4 s |
+  | **API — mot de passe oublié** | **54/54** | 20,9 s |
+  | API — Stripe Connect | 50/50 | 15,7 s |
+  | API — notifications | 47/47 | 11,6 s |
+  | Exploitation — sonde `/api/health/envoi` | 43/43 | 15,2 s |
+  | **API — géocodage** | **37/39** | 29,7 s |
+  | API — escalade forcée du support | 35/35 | 4,5 s |
+  | API — abonnés et abonnements | 28/28 | 18,1 s |
+  | API — performance | 18/18 | 28,9 s |
+
+- [x] **`test:mot-de-passe` REND BIEN 54/54** — le garde-fou vidé par la migration du transport,
+      remplacé par trois assertions au § 16.18, tient sur une campagne complète.
+
+### L'UNIQUE ÉCHEC, ET IL N'ACCUSE PAS LE CODE
+
+- [x] **LA SUITE A NOMMÉ SA PROPRE CAUSE DANS SES DEUX PREMIÈRES LIGNES** :
+      `[GEOCODAGE] Échec pour « 81100, Castres » : délai dépassé`, **deux fois — exactement autant
+      que de vérifications tombées.**
+
+- [x] **LE SERVICE EST `nominatim.openstreetmap.org`, UN SERVEUR PUBLIC GRATUIT, APPELÉ POUR DE
+      VRAI.** Le code s'auto-bride à `CADENCE_MS = 1100` pour respecter sa règle d'une requête par
+      seconde, et renonce à `DELAI_MAX_MS = 4000` — avec son propre commentaire : *« Au-delà, on
+      renonce : une création d'événement ne doit pas attendre. »*
+
+- [x] **PROBLÈME D'ENVIRONNEMENT, ET C'EST PROUVÉ, PAS SUPPOSÉ :**
+
+  | Preuve | Mesure |
+  |---|---|
+  | suite relancée seule | **39/39** |
+  | latence de Nominatim mesurée directement | 0,68 s, HTTP 200 |
+  | autres géocodages du même passage | réussis, coordonnées réelles |
+
+- [x] **ET LES DEUX CAS QUI TOMBENT SONT LES SEULS À ENCHAÎNER UNE REQUÊTE SUPPLÉMENTAIRE** —
+      adresse fautive, puis homonyme de l'Aisne — donc les plus exposés au cumul de la cadence et
+      du budget quand la machine est chargée. *Ce n'est pas un hasard de tirage : c'est le chemin
+      le plus long de la suite qui cède le premier.*
+
+  > **LE CODE A FAIT EXACTEMENT CE QU'ON LUI DEMANDE** : renoncer plutôt que bloquer une création
+  > d'événement, et journaliser la raison. *L'échec de la suite mesure la liaison réseau du poste,
+  > pas la logique du service.*
+
+- [ ] **FRAGILITÉ LATENTE, DÉCISION EN ATTENTE DU PORTEUR DU PROJET.** `test:geocodage` est la
+      **seule** suite à faire de vrais appels réseau à un service tiers, dans un budget de 4
+      secondes : elle échouera par intermittence, et l'échec accusera le code chaque fois. *La
+      règle du projet veut que Gmail, Telegram, Stripe, n8n et Anthropic soient simulés ; Nominatim
+      n'est pas dans cette liste, mais le même raisonnement s'y applique.*
+
+  > *DÉTAIL QUI CHANGE LE COÛT DU CORRECTIF : la suite importe `geocoder` **directement en
+  > mémoire** et l'appelle hors de l'API. Un bouchon posé dans le fichier de test suffit — aucun
+  > interrupteur de simulation à ajouter au code de production, donc aucun risque qu'il parte en
+  > production.*
+
+### AUCUN ENVOI RÉEL, ET MESURÉ PLUTÔT QUE PROMIS
+
+- [x] **LA BASCULE `MAIL_TRANSPORT=api` ÉTAIT ACTIVE PENDANT TOUTE LA CAMPAGNE**, et rien n'est
+      parti. `server/.boite-mails/` porte 412 fichiers, ignoré par git ; **3 déposés ce soir, tous
+      en `.local`, zéro hors `.local`.** Zéro trace d'appel d'envoi dans le journal de l'API.
+
+- [x] **LES 5 FICHIERS PORTANT UNE ADRESSE `@gmail.com` DATENT DU 20–21 SEPTEMBRE**, bien avant la
+      configuration actuelle. *Vérifier leur date valait mieux que les compter : un fichier au bon
+      endroit ne dit pas quand il y est arrivé.*
+
+- [x] **ET LE DÉPÔT EST RESSORTI PROPRE** de la campagne — aucun fichier modifié.
+
+
+### LE GÉOCODAGE CORRIGÉ : CE QUI DÉPEND D'AUTRUI SE DÉCLARE, IL NE SE COMPTE PAS EN ÉCHEC
+
+- [x] **DÉCISION DU PORTEUR DU PROJET LE 4 DÉCEMBRE — option 3 sur trois proposées** : bouchon
+      `fetch` dans le fichier de test pour la LOGIQUE, **un seul appel réel conservé** comme
+      contrôle de contrat, et **le code de production laissé intact** — le budget de 4 s n'a pas
+      bougé d'une ligne.
+
+  > *Les deux autres options ont été écartées pour une raison chiffrable. Allonger le budget en
+  > test aurait fait tester un comportement QUE LA PRODUCTION N'A PAS. Tout simuler aurait laissé
+  > Nominatim changer la forme de sa réponse sans que rien ne le voie.*
+
+- [x] **LE BOUCHON NE TOUCHE QUE NOMINATIM**, et tout le reste — dont les appels à notre propre API
+      sur le port 5000 — passe au vrai `fetch`. *Possible parce que la suite importe `geocoder`
+      dans SON PROPRE processus : aucun interrupteur de simulation n'existe dans
+      `geocodage.service.js`, donc aucun ne peut partir en production.*
+
+- [x] **LE PIÈGE EST DANS LE BOUCHON, ET C'EST TOUT L'INTÉRÊT.** La requête « Castres » nue répond
+      l'**Aisne**, à 691 km. *La vraie protection du service n'est pas de reconnaître un mauvais
+      point : c'est de NE JAMAIS POSER cette question tant qu'un code postal existe.* On vérifie
+      donc le mécanisme — la question n'a pas été posée — au lieu de mesurer une distance sur la
+      réponse.
+
+- [x] **SIX VÉRIFICATIONS AJOUTÉES, LE TOTAL PASSE DE 39 À 45** :
+
+  | Ce qu'elle vérifie | Ce qu'elle rendait avant |
+  |---|---|
+  | le repli a bien joué sur « code postal, ville » | rien — on voyait le point, pas le chemin |
+  | la requête « Castres » nue n'est jamais émise | rien |
+  | aucune requête ne sort pour un lieu vide | affirmé en commentaire, non mesuré |
+  | un `null` vient d'une réponse VIDE, non d'une panne | **indistinguables** — un `null` de délai dépassé passait pareil |
+  | un code postal introuvable rend `null`, non la ville nue | rien |
+  | et « Castres » n'est pas tentée en dernier recours | rien |
+
+- [x] **ET UNE FAIBLESSE TROUVÉE DANS MA PROPRE ASSERTION, AVANT DE LA LIVRER.** « La requête
+      *Castres* nue n'est jamais émise » ne peut se déclencher **que si les requêtes précédentes
+      échouent** : tant que « 81100, Castres » répond, la ville nue n'est de toute façon jamais
+      atteinte, et retirer la condition `if (!codePostal)` ne changerait rien d'observable.
+
+  > **UN TEST QUI NE PEUT PAS ÉCHOUER NE DÉFEND RIEN.** *Même leçon que le garde-fou vidé du
+  > 2 décembre, trouvée cette fois AVANT la livraison et non après.* D'où le cas ajouté — un code
+  > postal introuvable, où la ville nue est le SEUL recours possible.
+
+- [x] **MISE EN DÉFAUT VOLONTAIRE, ET TROIS ASSERTIONS L'ATTRAPENT.** Garde-fou retiré de
+      `tentatives()` : **42/45**, et l'une d'elles nomme le défaut au lieu de signaler un écart —
+      `POINT RENDU : 0 km de l’Aisne`. *Un point faux à 691 km de la bonne commune, et il ne se
+      serait jamais signalé en production : un point absent se voit, un point faux ne se voit pas.*
+      Code de production restauré par `git checkout`, `server/src/` déclaré identique au dépôt.
+
+- [x] **LA BRANCHE `NON-COUVERT:` A ÉTÉ EXÉCUTÉE, PAS SEULEMENT ÉCRITE** — adresse de référence
+      temporairement remplacée par une adresse introuvable : bloc imprimé, **43/43, code de sortie
+      0**. La suite reste verte en déclarant son manque, et le lanceur le remonte dans « CE QUE CE
+      TOTAL NE COUVRE PAS ».
+
+- [x] **ET LE LIBELLÉ DE CE BLOC A DÛ ÊTRE CORRIGÉ** : il affirmait « n'a pas répondu dans le budget
+      de 4 s », alors que la condition testée est `complet === null`, qui **ne distingue pas** le
+      délai dépassé, le refus et la réponse vide. *Un message qui nomme une cause qu'il n'a pas
+      établie est le même défaut que celui qu'on vient de corriger, une couche plus haut.*
+
+- [x] **L'EN-TÊTE DU FICHIER A ÉTÉ MIS À JOUR**, parce qu'il affirmait encore « ELLE APPELLE
+      NOMINATIM POUR DE VRAI ». *Un en-tête périmé égare plus sûrement qu'un en-tête absent : il
+      répond à la question qu'on allait poser.*
+
+### LE PAQUET DE PRODUCTION RECONSTRUIT, ET IL COÛTAIT MOINS CHER QUE PRÉVU
+
+- [x] **`vite build` : 920 ms de construction, 4,3 s avec le démarrage de npm, et un pic de
+      0,24 Go seulement** — j'avais annoncé un coût comparable à une suite navigateur, c'était
+      surestimé d'un facteur quatre.
+
+- [x] **`client/dist` N'EST PAS SUIVI PAR GIT** — zéro fichier suivi, ignoré par `.gitignore` à la
+      racine et dans `client/`. *Rien à commiter de ce côté, et donc rien à décider.*
+
+### CE QUI RESTE
+
+- [ ] **LES 19 SUITES NAVIGATEUR**, Chrome fermé. *Mesure du 3 décembre au soir : 0,75 Go
+      disponible en moyenne sur six échantillons, Chrome encore ouvert à 1224 Mo — sous le plancher
+      de 0,8 Go, donc rien lancé.*
+
+- [x] **LE PAQUET DE PRODUCTION ÉTAIT PÉRIMÉ, ET DEUX SUITES LE MESURENT — RECONSTRUIT LE
+      4 DÉCEMBRE.** Construit le 2 décembre à
+      11 h 34 ; `App.jsx`, `Login.jsx`, `Register.jsx` et `Confidentialite.jsx` portent le 2
+      décembre à 22 h 54, toutes commitées. *`test:perf` et `test:cadratins` mesureraient donc un
+      paquet qui n'est plus le code.* `test:cadratins` n'ouvre aucun navigateur mais déclenche un
+      `vite build` quand le paquet est en retard — d'où son report avec les autres.
+
+- [x] **ET L'ESPACE DISQUE RESTE LE VOISIN À SURVEILLER** : 6,1 Go libres sur 221, au-dessus du
+      seuil de 5 Go inscrit dans l'orchestrateur, mais de peu. *C'est le disque, non la mémoire,
+      qui avait figé Docker et WSL le 5 novembre — et le libérer après coup n'avait pas suffi.*
