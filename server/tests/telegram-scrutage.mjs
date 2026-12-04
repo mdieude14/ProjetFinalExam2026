@@ -86,7 +86,13 @@ const message = (id, texte = 'bonjour') => ({
  * donc dans un état connu, ce qui rend les comptages d'appels stables.
  */
 function scene(options = {}) {
-  const { lots = [], n8nRepond = () => 200 } = options;
+  /*
+   * `scrutage` EST POSÉ PAR DÉFAUT DANS LA SCÈNE, et éteint par défaut dans
+   * le service. Les deux défauts sont justes : le service doit se taire
+   * quand on ne lui demande rien, la scène doit scruter puisque c’est ce
+   * qu’elle vient éprouver. Un test qui veut l’absence le DIT.
+   */
+  const { lots = [], n8nRepond = () => 200, scrutage = true } = options;
 
   /*
    * `jeton` ET `cleService` SE LISENT PAR PRÉSENCE DE LA CLÉ, pas par valeur
@@ -143,6 +149,7 @@ function scene(options = {}) {
     base: 'https://api.telegram.org',
     webhook: WEBHOOK,
     cleService,
+    scrutage,
     attente: 0,
     reprise: 5,
     fetchHttp,
@@ -190,6 +197,72 @@ section('Sans jeton, aucun appel');
   ok('et la cause nommée est la bonne',
     s.traces.some((t) => t.includes('SUPPORT_SERVICE_KEY')), s.traces[0]);
   await s.scrutateur.arreter();
+}
+
+/* ================================================================== *
+ *  1 bis — L'INTERRUPTEUR DU SCRUTAGE, ET SON DÉFAUT
+ * ================================================================== */
+
+section('L’interrupteur, et le défaut qui ne scrute pas');
+
+{
+  const s = scene({ lots: [[message(1)]], scrutage: false });
+  await s.scrutateur.demarrer();
+  ok('**interrupteur absent : AUCUN appel ne sort** — ni `deleteWebhook`, ni `getUpdates`',
+    s.appels.length === 0, `${s.appels.length} appel(s)`);
+  ok('**et une ligne au démarrage le dit, en nommant la variable à poser**',
+    s.traces.some((t) => t.includes('Scrutage INACTIF') && t.includes('TELEGRAM_SCRUTAGE')),
+    s.traces[0] ?? '(aucune trace)');
+  ok('il ne se déclare pas actif', s.scrutateur.etat().actif === false);
+  await s.scrutateur.arreter();
+}
+
+{
+  /*
+   * ET C'EST BIEN L'INTERRUPTEUR QUI RETIENT, PAS LA SCÈNE. Sans cette
+   * moitié, la vérification ci-dessus passerait aussi avec un scrutateur
+   * cassé pour une tout autre raison : une page vide valide tout ce qu'on
+   * y cherche en vain.
+   *
+   *   ET LE PIÈGE DE LIBELLÉ EST ÉCARTÉ ICI : `'INACTIF'.includes('ACTIF')`
+   *   vaut VRAI. On cherche donc « Scrutage ACTIF », qui ne se confond pas
+   *   avec « Scrutage INACTIF ».
+   */
+  const s = await jouer({ lots: [[message(1)], []], scrutage: true });
+  ok('**la même scène, interrupteur posé, scrute** — l’absence est ancrée sur une présence',
+    demandes(s.appels, '/getUpdates').length >= 1,
+    `${demandes(s.appels, '/getUpdates').length} demande(s)`);
+  ok('**et la ligne de démarrage dit ACTIF**, sans se confondre avec INACTIF',
+    s.traces.some((t) => t.includes('Scrutage ACTIF')),
+    s.traces.find((t) => t.includes('Scrutage')) ?? '(aucune)');
+}
+
+{
+  /*
+   * LE DÉFAUT DU SERVICE LUI-MÊME, ET NON CELUI DE LA SCÈNE. La scène pose
+   * `scrutage: true` pour toutes les autres vérifications ; on construit donc
+   * ici un scrutateur SANS l'option, comme le ferait un appelant distrait.
+   * Sans cette vérification, le défaut du service pourrait passer à « vrai »
+   * sans que rien ne tombe.
+   */
+  const appels = [];
+  const traces = [];
+  const nu = creerScrutateur({
+    jeton: JETON,
+    cleService: CLE,
+    webhook: WEBHOOK,
+    attente: 0,
+    fetchHttp: async (url) => {
+      appels.push(String(url));
+      return reponseJson({ ok: true, result: [] });
+    },
+    journal: { log: (x) => traces.push(x), error: (x) => traces.push(x) },
+  });
+  await nu.demarrer();
+  ok('**construit SANS l’option, le scrutateur ne part pas** — le défaut sûr est DANS le service',
+    appels.length === 0 && nu.etat().actif === false,
+    `${appels.length} appel(s), actif=${nu.etat().actif}`);
+  await nu.arreter();
 }
 
 /* ================================================================== *
@@ -328,13 +401,58 @@ section('Une mise à jour sans message se confirme quand même');
 
 section('Les refus de Telegram, et leur cause');
 
+/*
+ * LES DEUX VÉRIFICATIONS QUI ÉTAIENT ICI AFFIRMAIENT LE DÉFAUT, et la suite
+ * était verte POUR CETTE RAISON : elles exigeaient que le message parle de
+ * webhook, et que `ccAgentTelegr01` soit nommé — sur une description qui ne
+ * disait ni l’un ni l’autre. Un test peut verrouiller une erreur aussi
+ * solidement qu’il protège une propriété.
+ *
+ * Les textes ci-dessous sont ceux de Telegram. Le premier a été CAPTÉ contre
+ * la vraie API le 4 décembre 2026, en tenant une attente longue jusqu’à se
+ * faire interrompre. Le second est la forme documentée du cas webhook.
+ */
+const CONFLIT_AUTRE = 'Conflict: terminated by other getUpdates request; make sure that only one bot instance is running';
+const CONFLIT_WEBHOOK = "Conflict: can't use getUpdates method while webhook is active";
+
 {
+  const s = await jouer({ lots: [{ statut: 409, corps: { ok: false, description: CONFLIT_AUTRE } }, []] });
+  const ligne = s.traces.find((t) => t.includes('409')) ?? '';
+  ok('**un 409 CITE la description reçue** au lieu de deviner une cause',
+    ligne.includes('terminated by other getUpdates request'), ligne);
+  ok('**et il nomme la vraie cause : une autre instance scrute le même bot**',
+    ligne.includes('instance'), ligne);
+  ok('**`ccAgentTelegr01` n’est PAS mis en cause** — cette description ne parle pas de webhook',
+    !s.traces.some((t) => t.includes('ccAgentTelegr01')),
+    s.traces.filter((t) => t.includes('ccAgentTelegr01')).join(' | ') || 'aucune mise en cause');
+  ok('**et le mot « webhook » n’apparaît même pas** — c’était tout le défaut',
+    !/webhook/i.test(ligne), ligne);
+  ok('il nomme l’interrupteur qui résout le conflit',
+    ligne.includes('TELEGRAM_SCRUTAGE'), ligne);
+}
+
+{
+  const s = await jouer({ lots: [{ statut: 409, corps: { ok: false, description: CONFLIT_WEBHOOK } }, []] });
+  const ligne = s.traces.find((t) => t.includes('409')) ?? '';
+  ok('**un 409 qui parle de webhook, LUI, met bien le flux en cause**',
+    ligne.includes('ccAgentTelegr01') && ligne.includes('telegramTrigger'), ligne);
+  ok('et la description reçue est citée là aussi',
+    ligne.includes('webhook is active'), ligne);
+  ok('**l’ordre des deux tests est le bon** — cette description contient AUSSI « getUpdates »',
+    /getupdates/i.test(CONFLIT_WEBHOOK) && !ligne.includes('TELEGRAM_SCRUTAGE'), ligne);
+}
+
+{
+  /*
+   * UNE DESCRIPTION QUE TELEGRAM N'A PAS ENCORE ÉCRITE. Le message ne doit
+   * inventer aucune cause, et doit dire qu’il ne la connaît pas.
+   */
   const s = await jouer({ lots: [{ statut: 409, corps: { ok: false, description: 'Conflict' } }, []] });
-  ok('**un 409 nomme le webhook encore posé** — c’est la seule cause, et son remède n’est pas devinable',
-    s.traces.some((t) => t.includes('webhook') && t.includes('409')),
-    s.traces.find((t) => t.includes('409')));
-  ok('le flux à corriger est nommé',
-    s.traces.some((t) => t.includes('ccAgentTelegr01')));
+  const ligne = s.traces.find((t) => t.includes('409')) ?? '';
+  ok('**une description inconnue ne se voit attribuer AUCUNE cause**',
+    !ligne.includes('ccAgentTelegr01') && !ligne.includes('instance'), ligne);
+  ok('mais elle est citée telle quelle, et le manque est annoncé',
+    ligne.includes('Conflict') && ligne.includes('ne nomme'), ligne);
 }
 
 {

@@ -303,6 +303,31 @@ export const config = {
     jeton: process.env.TELEGRAM_BOT_TOKEN,
     base: process.env.TELEGRAM_API_BASE || 'https://api.telegram.org',
     webhook: process.env.N8N_WEBHOOK_TELEGRAM || 'http://localhost:5678/webhook/telegram-support',
+
+    /**
+     * INTERRUPTEUR DU SCRUTAGE, ET LE DÉFAUT EST « NON ».
+     *
+     * UN SEUL SCRUTATEUR PEUT INTERROGER UN BOT. Telegram coupe l'attente
+     * longue de tous les autres et leur répond 409 :
+     *
+     *     Conflict: terminated by other getUpdates request;
+     *     make sure that only one bot instance is running
+     *
+     * LE 4 DÉCEMBRE 2026, L'API DU POSTE ET CELLE DE PRODUCTION PORTAIENT
+     * LE MÊME JETON et scrutaient en même temps. Les deux journaux
+     * comptaient le même refus — 720 fois sur le poste, 12 par deux minutes
+     * en production. Arrêter l'API du poste a fait tomber la production à
+     * ZÉRO ligne en deux minutes : mesuré, et non supposé.
+     *
+     * D'OÙ UN DÉFAUT QUI NE SCRUTE PAS. Démarrer l'API chez soi ne doit pas
+     * mettre le canal de production en panne. La variable ne vaut que sur
+     * la machine qui doit scruter, et il n'y en a qu'une.
+     *
+     * La comparaison tolère les espaces et la casse — du bruit de
+     * transcription — mais rien d'autre : « active », « oui » ou « 1 » ne
+     * valent PAS « actif », et laissent donc le scrutage éteint.
+     */
+    scrutage: String(process.env.TELEGRAM_SCRUTAGE ?? '').trim().toLowerCase() === 'actif',
   },
 };
 

@@ -146,6 +146,11 @@ async function demarrer() {
     base: config.telegram.base,
     webhook: config.telegram.webhook,
     cleService: config.support.serviceKey,
+    /*
+     * SANS CETTE VARIABLE, RIEN NE SCRUTE — et le poste de développement
+     * ne vole plus les messages de la production.
+     */
+    scrutage: config.telegram.scrutage,
   });
 
   /**

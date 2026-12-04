@@ -131,6 +131,12 @@ export function creerScrutateur({
   base = 'https://api.telegram.org',
   webhook,
   cleService,
+  /**
+   * LE DÉFAUT EST « NE PAS SCRUTER », ET IL EST ICI AUSSI, PAS SEULEMENT
+   * DANS `env.js`. Un scrutateur construit sans dire ce qu'il veut ne part
+   * pas : un appelant distrait ne peut pas rallumer le conflit par oubli.
+   */
+  scrutage = false,
   attente = ATTENTE_DEFAUT,
   reprise = REPRISE_DEFAUT,
   fetchHttp = fetch,
@@ -219,15 +225,52 @@ export function creerScrutateur({
 
     if (reponse.statut === 409) {
       /*
-       * 409 = un webhook est encore posé. Message exact de Telegram, et cause
-       * exacte : deux façons de recevoir ne peuvent pas coexister.
+       * 409 A DEUX CAUSES, ET TELEGRAM LES NOMME — ENCORE FAUT-IL LE LIRE.
+       *
+       * Ce branchement affirmait « un webhook est encore posé » et ajoutait
+       * « c'est la seule cause ». Les deux étaient faux, et la description
+       * renvoyée par Telegram attendait juste à côté, ignorée — alors que
+       * le branchement suivant, celui des autres statuts, la cite bien :
+       *
+       *   Conflict: terminated by other getUpdates request;        -> un autre
+       *   make sure that only one bot instance is running              scrutateur
+       *
+       *   Conflict: can't use getUpdates method while webhook       -> un webhook
+       *   is active
+       *
+       * LE 4 DÉCEMBRE 2026, LE VRAI CAS ÉTAIT LE PREMIER — texte capté
+       * contre la vraie API — et ce message désignait `ccAgentTelegr01`,
+       * qui n'y était pour rien. Trois flux n8n ont été inspectés un par un
+       * pour établir ce que la description citée aurait dit tout de suite.
+       *
+       *   ON CITE DONC CE QUE TELEGRAM A DIT, ET ON NE NOMME UNE CAUSE QUE
+       *   QUAND SA DESCRIPTION LA NOMME. L'ordre des deux tests compte : la
+       *   seconde description contient AUSSI « getUpdates », donc le
+       *   webhook se teste d'abord.
        */
       compte.echecs += 1;
-      alerter(
-        'Telegram refuse le scrutage : un webhook est encore posé (409). ' +
-          'Le flux `ccAgentTelegr01` utilise-t-il encore `telegramTrigger` ? ' +
-          'Il doit partir sur le nœud `Webhook`.'
-      );
+      const description = String(reponse.corps?.description ?? '').trim();
+
+      if (/webhook/i.test(description)) {
+        alerter(
+          `Telegram refuse le scrutage (409) : « ${description} ». ` +
+            'Un webhook est posé. Le flux `ccAgentTelegr01` utilise-t-il ' +
+            'encore `telegramTrigger` ? Il doit partir sur le nœud `Webhook`.'
+        );
+      } else if (/getupdates/i.test(description)) {
+        alerter(
+          `Telegram refuse le scrutage (409) : « ${description} ». ` +
+            'Une AUTRE instance scrute le même bot — API de développement ' +
+            'restée en marche, ou second conteneur. TELEGRAM_SCRUTAGE ne ' +
+            'doit valoir « actif » que sur UNE SEULE machine.'
+        );
+      } else {
+        alerter(
+          `Telegram refuse le scrutage (409) : « ${description || 'sans détail'} ». ` +
+            'Cette description ne nomme ni webhook ni autre scrutateur : la ' +
+            'cause n’est donc pas établie, et aucune n’est supposée ici.'
+        );
+      }
       return reprise;
     }
 
@@ -297,6 +340,22 @@ export function creerScrutateur({
      */
     async demarrer() {
       if (actif) return;
+
+      /*
+       * L'INTERRUPTEUR D'ABORD, ET AVANT LE JETON. Sans lui, se plaindre
+       * d'un jeton absent serait un faux diagnostic : cette machine n'a
+       * simplement pas à scruter.
+       */
+      if (!scrutage) {
+        dire(
+          'Scrutage INACTIF — TELEGRAM_SCRUTAGE ne vaut pas « actif ». ' +
+            'Un seul scrutateur peut interroger un bot : Telegram coupe ' +
+            'l’attente longue de tous les autres. C’est la production qui ' +
+            'porte la variable.'
+        );
+        return;
+      }
+
       if (!jeton) {
         dire('Scrutage inactif : TELEGRAM_BOT_TOKEN absent de server/.env.');
         return;
@@ -319,7 +378,7 @@ export function creerScrutateur({
         alerter(`Le retrait du webhook a échoué : ${erreur.message}`);
       }
 
-      dire('Scrutage actif — les réponses arrivent sans tunnel ni adresse publique.');
+      dire('Scrutage ACTIF — les réponses arrivent sans tunnel ni adresse publique.');
       boucle = tourner();
     },
 
