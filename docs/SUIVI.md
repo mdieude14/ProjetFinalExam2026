@@ -20159,6 +20159,18 @@ MAIL_TRANSPORT=api  ->  ok: true | mode: oauth2 | transport: api
       redémarrage qui ne relit rien laisse croire la bascule faite.* Le champ `transport` de
       `/api/health/envoi` la rend vérifiable de l'extérieur.
 
+  > **ET CETTE ÉTAPE DEMANDE UNE RECONSTRUCTION D IMAGE, PAS SEULEMENT UNE VARIABLE.**
+  > *Mesuré le 4 décembre DANS le conteneur de production : `MAIL_TRANSPORT` apparaît **zéro**
+  > fois dans `/app/src/config/env.js` et `/app/src/services/mail.service.js`. L image a été
+  > construite le 1er décembre, et le second transport a été commité le 2. Poser la variable
+  > dans `api.env` et recréer le conteneur ne changerait donc RIEN : personne ne la lit là-bas.*
+  >
+  > **C EST LE PIRE PROFIL DE FAUX SUCCÈS DE LA SÉRIE**, et le même que celui déjà payé avec
+  > `docker compose restart` : la commande réussit, la variable est en place, et la bascule
+  > paraît faite. *Seul le champ `transport` de la sonde la prouve — et son ABSENCE dans la
+  > réponse de production est précisément ce qui a révélé le retard de l image, le jour où le
+  > jeton Gmail du serveur a été réparé.*
+
 - [ ] **2. UN ENVOI RÉEL depuis `/admin/moderation`**, et le constater reçu. **Geste du porteur du
       projet.**
 
@@ -20166,6 +20178,13 @@ MAIL_TRANSPORT=api  ->  ok: true | mode: oauth2 | transport: api
       jeton serveur, et par elle seule.** *Ne JAMAIS retirer les portées de lecture dans la console
       Google : elles servent les 14 appels de n8n, qui lit la même boîte avec le même client.
       Décision du porteur du projet le 3 décembre.*
+
+  > **ET ELLE DEMANDE UN CORRECTIF QUI N EXISTE PAS ENCORE : LA PORTÉE EST CODÉE EN DUR.**
+  > *`scripts/autoriser-gmail.mjs` ligne 68 : `const PORTEE = 'https://mail.google.com/'`, sans
+  > paramètre ni variable d environnement. Le script ne PEUT donc pas demander `gmail.send`
+  > aujourd hui. Constaté le 4 décembre, à ne pas modifier avant l étape 2 ci-dessus : une
+  > réautorisation en portée réduite pendant que le serveur est encore en SMTP casserait
+  > l envoi, XOAUTH2 refusant toute portée plus étroite.*
 
   > **APRÈS CETTE RÉDUCTION, SMTP SERA REFUSÉ : LE REPLI DISPARAÎT AVEC ELLE.** *C'est la seule
   > étape irréversible de la série, et c'est pourquoi elle vient en dernier.*
@@ -20396,3 +20415,317 @@ MAIL_TRANSPORT=api  ->  ok: true | mode: oauth2 | transport: api
 - [x] **ET L'ESPACE DISQUE RESTE LE VOISIN À SURVEILLER** : 6,1 Go libres sur 221, au-dessus du
       seuil de 5 Go inscrit dans l'orchestrateur, mais de peu. *C'est le disque, non la mémoire,
       qui avait figé Docker et WSL le 5 novembre — et le libérer après coup n'avait pas suffi.*
+
+## 16.20 — Le 409 que ce journal avait déjà diagnostiqué le 8 novembre, et l'interrupteur qui manquait  `CORRIGÉ` / `RECONSTRUCTION EN ATTENTE`
+
+*4 décembre 2026, après la réparation du jeton Gmail du serveur (section 16.19).*
+
+Trois gestes demandés, et deux d'entre eux ont rendu autre chose que ce qu'on
+attendait : une sauvegarde qui s'apprêtait à se publier elle-même, et un
+diagnostic qui a démenti le message du code.
+
+### UNE SAUVEGARDE QUI SE SERAIT PUBLIÉE TOUTE SEULE
+
+Demande : copier l'`api.env` de production, celui qui fonctionne, en
+`api.env.sauvegarde`. Geste d'une ligne. Le contrôle préalable a trouvé autre
+chose.
+
+- [x] **`/opt/coachconnect` SUR LE SERVEUR EST UNE COPIE DE TRAVAIL GIT DU
+      DÉPÔT PUBLIC**, et non un répertoire déployé. Son `origin` est le dépôt
+      GitHub, son arbre de travail est propre. *Ce n'était pas une hypothèse de
+      travail : `git rev-parse --is-inside-work-tree` l'a dit, et
+      `git remote get-url origin` l'a confirmé.*
+
+- [x] **ET `api.env.sauvegarde` N'Y SERAIT PAS IGNORÉ.** Le `.gitignore` du
+      dépôt attrape `api.env` par le motif `*.env`, qui vise la FORME du nom et
+      non des noms connus. *Mais `api.env.sauvegarde` ne finit pas par `.env` :
+      il finit par `.sauvegarde`. `git check-ignore` a répondu « non ignoré ».*
+
+  > **C'EST LA TROISIÈME FOIS QUE CE PIÈGE SE PRÉSENTE, ET LA PREMIÈRE OÙ IL A
+  > ÉTÉ VU AVANT L'ÉCRITURE.** Le 6 novembre, une sauvegarde
+  > `.env.avant-stripe-listen` ; le 8 novembre, un `api.env` qui ne commençait
+  > pas par `.env`. Les deux ont motivé les motifs actuels du `.gitignore` —
+  > qui ne couvrent toujours pas un suffixe ajouté APRÈS `.env`.
+  >
+  > *La leçon n'est pas « ajouter un motif de plus ». C'est que le nom d'une
+  > sauvegarde de secrets doit être choisi pour être ignoré, pas pour être
+  > lisible. Un `api.sauvegarde.env` l'aurait été par le motif existant.*
+
+- [x] **PROTECTION POSÉE AVANT LA CRÉATION, ET LOCALE AU SERVEUR.** Le motif a
+      été ajouté à `.git/info/exclude` du dépôt du serveur — fichier non suivi,
+      donc sans conflit au prochain `git pull`, et sans modifier un fichier du
+      dépôt. *Puis la copie : 1843 octets, mode 600, `root:root`, identique à
+      l'original (`cmp`, sans jamais afficher le contenu), et `git check-ignore`
+      la déclare désormais ignorée. État git du dépôt du serveur après coup :
+      0 entrée.*
+
+  > *L'ordre comptait. Créer d'abord et protéger ensuite aurait laissé un
+  > fichier de secrets visible de git pendant l'intervalle — et un intervalle
+  > suffit, puisque ce qui publie n'est pas le temps mais la prochaine commande.*
+
+### LE 409 N'ÉTAIT PAS UN WEBHOOK, ET LE CODE L'AFFIRMAIT POURTANT
+
+Le journal de production répète, toutes les quelques secondes :
+
+```
+[TELEGRAM] Telegram refuse le scrutage : un webhook est encore posé (409).
+           Le flux `ccAgentTelegr01` utilise-t-il encore `telegramTrigger` ?
+           Il doit partir sur le nœud `Webhook`.
+```
+
+Le message nomme une cause et désigne un coupable. Les deux sont faux.
+
+- [x] **AUCUN WEBHOOK N'EST POSÉ, ET C'EST TELEGRAM QUI LE DIT.**
+      `getWebhookInfo`, appelé depuis l'intérieur du conteneur pour que le jeton
+      n'en sorte pas : `url` vide, `pending_update_count` à 0, aucun
+      `last_error_message`. *Il n'y avait donc rien à supprimer, et le
+      `deleteWebhook` prévu n'aurait rien changé.*
+
+- [x] **LE SCRUTATEUR SUPPRIME DÉJÀ LE WEBHOOK À CHAQUE DÉMARRAGE.**
+      `telegram-scrutage.service.js`, dans `demarrer()` : `deleteWebhook` est
+      appelé AVANT le premier `getUpdates`, précisément pour écarter cette
+      cause. *Le geste qu'on s'apprêtait à faire à la main, le code le fait
+      à chaque redémarrage depuis le début.*
+
+- [x] **LA VRAIE CAUSE : DEUX SCRUTATEURS SUR LE MÊME BOT.** L'API locale du
+      poste tournait, et `server.js` démarre un scrutateur sans aucun
+      interrupteur — il ne vérifie que la présence du jeton et de
+      `SUPPORT_SERVICE_KEY`. *Les deux côtés portent le même jeton : empreintes
+      SHA-256 identiques et même identifiant de bot, comparés sans jamais
+      afficher la valeur. Le 409 de `getUpdates` signifie « terminated by other
+      getUpdates request », pas « un webhook est posé ».*
+
+- [x] **ET LA SYMÉTRIE LE PROUVE.** Le journal d'erreurs de l'API LOCALE porte
+      **720 fois** la même ligne 409, mot pour mot, pendant que la production en
+      compte 17 par trois minutes. *Chacune des deux instances interrompt
+      l'attente longue de l'autre et reçoit le même refus. Un seul scrutateur
+      aurait un journal muet.*
+
+  > **UN MESSAGE QUI NOMME UNE CAUSE QU'IL N'A PAS ÉTABLIE COÛTE PLUS CHER
+  > QU'UN MESSAGE VAGUE** — c'est exactement le défaut corrigé deux jours plus
+  > tôt dans le bloc `NON-COUVERT:` du géocodage, une couche plus haut.
+  >
+  > *Ici il a coûté davantage : il ne s'est pas contenté de taire la cause, il
+  > a DÉSIGNÉ un innocent. Le flux `ccAgentTelegr01` a été inspecté, les trois
+  > flux Telegram vérifiés un par un, et aucun n'utilisait `telegramTrigger`.
+  > Ce travail était juste ; c'est la question qui était fausse.*
+
+### ET TOUT CELA AVAIT DÉJÀ ÉTÉ ÉTABLI, LE 8 NOVEMBRE, DANS CE FICHIER
+
+**C'est le vrai enseignement de la journée, et il n'est pas à mon avantage.**
+La section 16.11 — commit du 8 novembre 2026, vingt-six jours plus tôt —
+porte déjà, mot pour mot, le diagnostic refait aujourd’hui :
+
+- [x] **« ET `getWebhookInfo` RENDAIT UNE ADRESSE VIDE. Aucun webhook posé.
+      Le message de l'API accusait une cause qui n'existait pas. »**
+
+- [x] **« Telegram rend 409 pour DEUX raisons distinctes : un webhook actif,
+      ou un autre `getUpdates` en cours. C’était la seconde. »**
+
+- [x] **« L'API LOCALE TOURNAIT ENCORE ET SE DISPUTAIT LE MÊME BOT. (…) Deux
+      instances ne peuvent donc pas partager un bot. »**
+
+- [x] **ET MÊME LA MESURE** : « 3 occurrences par minute → 0 », par comptage
+      sur une fenêtre glissante après un cycle complet de scrutage.
+
+  > **J’AI REFAIT CE DIAGNOSTIC DE ZÉRO** — `getWebhookInfo`, comparaison des
+  > empreintes de jeton, relevé des deux journaux, comptage avant/après —
+  > *alors qu’un seul `grep` dans ce fichier l’aurait rendu en une seconde.*
+  > La consigne de travail dit de consulter le SUIVI avant de décider ; je
+  > l’ai consulté pour y ÉCRIRE, pas pour y CHERCHER.
+  >
+  > *Les mesures du jour ne sont pas perdues pour autant : elles ajoutent ce
+  > que le 8 novembre n’avait pas — la preuve que les deux côtés portent le
+  > MÊME jeton (empreintes SHA-256 identiques), le volume accumulé côté poste
+  > (720 lignes), et une mesure 12 → 0 sur deux minutes pleines. Mais elles
+  > ont coûté une heure pour retrouver une conclusion déjà écrite.*
+
+**ET VOICI POURQUOI L’INCIDENT EST REVENU, CE QUI COMPTE PLUS QUE MA DISTRACTION :**
+
+- [x] **LE 8 NOVEMBRE, LA CONTRAINTE A ÉTÉ ÉCRITE COMME UNE RÈGLE DE CONDUITE,
+      PAS COMME DU CODE.** La section 16.11 conclut : « *tant que la production
+      détient le bot, le back-end local ne doit pas tourner* ». *Aucun
+      interrupteur n'a été ajouté, aucune case « à faire » ne l'a demandé —
+      `TELEGRAM_SCRUTAGE` n’apparaissait nulle part dans ce fichier avant
+      aujourd’hui.*
+
+  > **UNE RÈGLE QU’ON NE PEUT PAS SUIVRE EN TRAVAILLANT SERA ENFREINTE.**
+  > *« Ne démarre pas l'API locale » s'adresse à quelqu'un qui développe une
+  > API : la règle demandait de renoncer à l’outil de travail pour protéger
+  > un canal. Elle a tenu vingt-six jours. Et pendant ces vingt-six jours, le
+  > message trompeur est resté dans le code, prêt à envoyer le prochain
+  > lecteur inspecter trois flux n8n innocents — ce qui est arrivé.*
+  >
+  > *Un savoir consigné sans mécanisme ne se conserve pas : il se périme. La
+  > différence entre les deux journées n'est pas la qualité du diagnostic,
+  > c’est qu’aujourd’hui il laisse un garde-fou derrière lui.*
+
+### LES DEUX CORRECTIFS, ET LEUR MISE EN DÉFAUT
+
+- [x] **UN INTERRUPTEUR, ÉTEINT PAR DÉFAUT.** `TELEGRAM_SCRUTAGE` ne démarre
+      le scrutage que s’il vaut « actif ». *La comparaison tolère les espaces
+      et la casse — du bruit de transcription — mais rien d’autre : « active »,
+      « oui » ou « 1 » laissent le scrutage éteint.*
+
+  > **ET LE DÉFAUT EST À DEUX ENDROITS, DÉLIBÉRÉMENT.** *`env.js` lit la
+  > variable ; `creerScrutateur` refuse aussi de partir quand on ne lui dit
+  > rien. Un appelant distrait ne peut donc pas rallumer le conflit par
+  > oubli — et une vérification construit le scrutateur SANS l’option pour
+  > éprouver ce second défaut, que la scène de test masquerait sinon.*
+
+- [x] **UNE LIGNE AU DÉMARRAGE, DANS LES DEUX CAS.** `Scrutage ACTIF — …` ou
+      `Scrutage INACTIF — TELEGRAM_SCRUTAGE ne vaut pas « actif »…`. *Relevé
+      sur le poste après redémarrage : c’est la seconde qui s’imprime.*
+
+  > ⚠️ *Et le libellé cache un piège que la vérification écarte :
+  > `'INACTIF'.includes('ACTIF')` vaut **VRAI**. Une assertion naïve sur
+  > « ACTIF » passerait donc sur la ligne qui dit l’inverse. On cherche
+  > « Scrutage ACTIF », qui ne se confond pas.*
+
+- [x] **LE MESSAGE DU 409 CITE DÉSORMAIS CE QUE TELEGRAM A DIT**, et ne nomme
+      une cause que quand la description la nomme. Trois branches : webhook,
+      autre scrutateur, et *cause non établie* — cette dernière cite la
+      description telle quelle et annonce son ignorance.
+
+  > **LE TEXTE DE RÉFÉRENCE A ÉTÉ CAPTÉ CONTRE LA VRAIE API**, pas supposé :
+  > en tenant une attente longue jusqu’à se faire interrompre —
+  > `Conflict: terminated by other getUpdates request; make sure that only one`
+  > `bot instance is running`. *Un premier appel court avait rendu 200 : il
+  > GAGNAIT la course au lieu de la perdre. Pour mesurer un conflit, il faut
+  > être celui qu’on interrompt.*
+  >
+  > *L’ordre des deux tests compte, et une vérification le dit : la
+  > description du cas webhook contient AUSSI « getUpdates ». Le webhook se
+  > teste donc d’abord, sans quoi il tomberait dans la mauvaise branche.*
+
+- [x] **LA SUITE ÉTAIT VERTE PARCE QU’ELLE VÉRIFIAIT L’AFFIRMATION FAUSSE.**
+      Deux assertions exigeaient que le message parle de webhook et nomme
+      `ccAgentTelegr01`, sur une description qui ne disait ni l’un ni l’autre.
+      *Un test peut verrouiller une erreur aussi solidement qu’il protège une
+      propriété. Celles-là sont remplacées.*
+
+- [x] **58 → 72 VÉRIFICATIONS**, et **mise en défaut volontaire** : défaut du
+      service passé à « scruter » et ordre des deux tests inversé → **69/72**,
+      trois échecs qui NOMMENT le défaut — `2 appel(s), actif=true`, et le
+      message « autre instance » servi à une description qui parle de webhook.
+      *Service restauré, identique à la copie de sécurité, 72/72.*
+
+### ÉTAPE 3 DU PLAN, RÉVISÉE : L'IMAGE D'ABORD, LA VARIABLE ENSUITE
+
+Mesuré le 4 décembre, et rien n'a été exécuté.
+
+**CE QUE LES PRÉALABLES DISENT :**
+
+- Le dépôt du serveur est sur `main`, arbre de travail **propre**, **0 commit
+  en avance**, **11 commits de retard**. Son HEAD date du 1er décembre, et
+  l'image tourne depuis le 1er décembre à 15 h 15 — les deux concordent.
+- **UN SEUL DES 11 COMMITS CHANGE L'IMAGE** : `1f6914e`, cinq fichiers
+  (`env.js`, `routes/index.js`, `mail.service.js`, `package.json`,
+  `package-lock.json`). *Les dix autres sont du journal, des tests ou des pages
+  du client : l'image ne contient que `src/`, `scripts/` et les manifestes.
+  Le risque de la reconstruction est donc exactement celui de cette
+  fonctionnalité, et pas celui de trois jours de travail.*
+- `docker compose config` est **valide** sur le serveur, et les huit variables
+  que la composition exige sont présentes et non vides dans son `.env` —
+  `CADDYFILE` comprise. *Il n'y a donc rien à poser sur la ligne de commande,
+  à condition de se placer DANS le répertoire : compose lit le `.env` de son
+  répertoire de projet, pas celui du répertoire courant.*
+- **LE SECRET `cacert` EST FACULTATIF PAR CONCEPTION.** Son `RUN --mount` est
+  gardé par `if [ -s /tmp/ca-locale.crt ]`, faux quand le secret est absent.
+  *Sur le VPS, où aucun antivirus n'intercepte le HTTPS, l'absence est le cas
+  NORMAL. C'est l'inverse du fichier de surcharge de n8n, qu'il ne faut
+  surtout pas y copier.*
+- **MAIS `package-lock.json` A GAGNÉ 432 LIGNES**, donc la couche `npm ci` ne
+  sera pas réutilisée : installation complète. *La dépendance ajoutée est
+  `googleapis`, qui pèse **241 Mo** installée. 42 Go libres et 2,6 Go de
+  mémoire disponible sur le VPS : largement assez, mais ce n'est pas une
+  reconstruction de trente secondes.*
+
+  > *Observation pour plus tard, pas pour maintenant : `googleapis` embarque
+  > TOUTE la surface des API Google alors que seul Gmail est utilisé.
+  > `@googleapis/gmail` seul pèserait une fraction de ces 241 Mo. Changer de
+  > dépendance demanderait de rejouer les suites d'envoi — à faire après la
+  > soutenance, pas avant.*
+
+- **ET LA PRODUCTION DOIT PORTER `TELEGRAM_SCRUTAGE=actif` AVANT LA
+  RECONSTRUCTION.** Le défaut de l’interrupteur ajouté le 4 décembre est
+  « ne pas scruter ». *Reconstruire sans poser cette ligne dans `api.env`
+  couperait le canal Telegram ENTRANT de la production — un service qui
+  démarre, répond, se déclare sain, et ne reçoit plus rien. La ligne est
+  documentée dans `api.env.example`.*
+
+**LA PROCÉDURE, UN PRÉALABLE PUIS SEPT TEMPS :**
+
+0. **POSER `TELEGRAM_SCRUTAGE=actif` DANS `api.env`, AVANT TOUT LE RESTE.**
+   *Et le vérifier par la ligne de démarrage, pas par la présence de la
+   variable : au temps 5, le journal doit dire `Scrutage ACTIF`. Tant que
+   l’image est l’ancienne, cette ligne n’existe pas — son absence ne prouve
+   donc rien avant le temps 5, et c’est au temps 5 qu’elle devient le
+   contrôle.*
+
+   > ⚠️ **CE PRÉALABLE EST LE SEUL DE LA LISTE QUI PUISSE CASSER QUELQUE
+   > CHOSE QUI MARCHE.** *Les autres décrivent un état mesuré ; celui-ci
+   > ajoute une variable sans laquelle la bascule ferait régresser le canal
+   > entrant. Oublié, il produirait exactement le profil de panne que ce
+   > journal répète depuis trois sections : tout est vert, et le service ne
+   > fait plus son travail.*
+
+1. **Filet de sécurité d'abord.** Marquer l'image qui tourne, pour pouvoir y
+   revenir sans reconstruire : `docker tag hostinger-api hostinger-api:avant-4-decembre`.
+   *Sans cette ligne, le repli exige une reconstruction sur l'ancien commit —
+   plusieurs minutes de panne au lieu de quelques secondes.*
+2. **Amener le code**, dans la racine du dépôt du serveur : `git pull --ff-only origin main`.
+   *`--ff-only` refuse toute fusion : l'arbre est propre et n'a aucun commit en
+   avance, donc l'avance rapide est garantie, et un refus signalerait que la
+   situation a changé depuis la mesure.*
+3. **Construire SANS remplacer**, depuis le répertoire de la composition :
+   `docker compose build api`. *Le conteneur en place continue de servir
+   pendant toute la construction. Rien n'est coupé à cette étape.*
+4. **CONTRÔLE AVANT LA BASCULE, et c'est celui qui compte** : vérifier que la
+   nouvelle image connaît la variable, avant de la mettre en service —
+   `docker compose run --rm --no-deps --entrypoint sh api -c 'grep -c MAIL_TRANSPORT src/config/env.js src/services/mail.service.js'`.
+   *Attendu : une occurrence au moins dans chacun. Zéro voudrait dire que la
+   construction a réutilisé une couche périmée, et la suite serait un faux
+   succès de plus.*
+5. **Recréer le conteneur** : `docker compose up -d --force-recreate api`, puis
+   attendre `healthy`. *`restart` ne suffirait pas : il ne relit pas
+   `env_file`. C'est la panne du 1er décembre.*
+6. **CONTRÔLE QUE L'IMAGE EST BIEN NEUVE, SANS RIEN AVOIR BASCULÉ.** La sonde
+   doit maintenant rendre un champ `transport`, et il doit valoir **`smtp`** —
+   le défaut n'a pas changé. *C'est l'ABSENCE de ce champ qui avait révélé le
+   retard de l'image ; c'est sa PRÉSENCE qui prouvera la reconstruction. Et sa
+   valeur `smtp` prouvera qu'on n'a encore rien basculé : deux faits distincts,
+   deux contrôles distincts.*
+7. **SEULEMENT ALORS, la bascule** : poser `MAIL_TRANSPORT=api` dans `api.env`,
+   recréer l'API, et vérifier que la sonde rend `transport: "api"` avec
+   `mode: "oauth2"` et `envoi: "OK"`. *Le jeton Gmail du serveur a été réparé
+   le 4 décembre et son empreinte est conforme : cette étape n'a pas à y
+   toucher.*
+
+**REPLI, SI L'UN DES CONTRÔLES TOMBE :**
+`docker tag hostinger-api:avant-4-decembre hostinger-api` puis
+`docker compose up -d --force-recreate api`. *Quelques secondes, et l'envoi
+repart sur l'image du 1er décembre, dont on sait qu'elle fonctionne en SMTP.*
+
+### CE QUI RESTE
+
+- [ ] **LES 19 SUITES NAVIGATEUR**, toujours pas lancées. *Inchangé depuis la
+      section 16.19.*
+
+- [x] **LE DÉFAUT DU MESSAGE 409 EST CORRIGÉ**, avec son interrupteur et
+      quatorze vérifications de plus. *Reste à le porter en production : il
+      est dans `server/src`, donc il arrivera avec la reconstruction d'image
+      de l’étape 3, pas avant.*
+
+- [ ] **L'ÉTAPE 3**, procédure écrite ci-dessus, rien exécuté.
+
+- [ ] **L'ÉTAPE 6 — LA PORTÉE RÉDUITE À `gmail.send`** — demande toujours de
+      modifier la ligne 68 du script d'autorisation, et seulement après
+      l'étape 3 et un envoi réel validé. *Voir la section 16.18.*
+
+- [ ] **L'ÉCRAN DE CONSENTEMENT GOOGLE EST TOUJOURS EN MODE « TEST »**, donc
+      tout jeton de rafraîchissement expire au bout de sept jours. *Celui du
+      4 décembre expirera vers le 11. Le publier « In production » est le seul
+      correctif durable, et peut déclencher une vérification Google : décision
+      du porteur du projet.*
+
