@@ -20729,3 +20729,266 @@ repart sur l'image du 1er décembre, dont on sait qu'elle fonctionne en SMTP.*
       correctif durable, et peut déclencher une vérification Google : décision
       du porteur du projet.*
 
+
+---
+
+## 16.21 — Un troisième canal de support : Instagram, où le serveur n'envoie rien  `LIVRÉ ET TESTÉ` / `WORKFLOW n8n À ÉCRIRE`
+
+*9 décembre 2026.*
+
+Le support gérait deux canaux, `widget` et `courriel`. Il en gère trois. Le
+troisième ressemble aux deux autres sur tout le parcours — relève, annonce
+Telegram, brouillon, validation par un humain — et s'en écarte sur le dernier
+geste, qui est précisément celui qui compte.
+
+### LA DIFFÉRENCE TIENT EN UNE PHRASE : LE SERVEUR NE DÉTIENT AUCUN JETON META
+
+Sur les deux canaux existants, valider une réponse VEUT DIRE L'ENVOYER : le
+serveur ouvre une connexion et parle à l'utilisateur. Sur Instagram il ne peut
+pas — le jeton reste dans n8n, et c'est voulu. Valider veut donc dire « mettre
+en file », et n8n postera.
+
+Tout le travail de la journée tient à ce que cette nuance ne se perde nulle
+part. Trois champs du modèle existaient déjà pour dire « une réponse est
+partie » ; les écrire à la validation aurait menti à tout le reste du code.
+
+- [x] **`reponseEnvoyeeLe` RESTE VIDE À LA VALIDATION.** C'est lui que le widget
+      et `marquerVueParAuteur` lisent pour annoncer à la personne qu'une réponse
+      lui a été adressée.
+- [x] **`reponseCanal` RESTE VIDE AUSSI**, et c'est exactement la fonction de ce
+      champ, écrite dans le modèle le 26 octobre : « ne pas annoncer un envoi
+      qui n'a pas eu lieu ». Il n'est posé qu'au retour de n8n.
+- [x] **LE STATUT PASSE À `a_envoyer_instagram`, PAS À `clos`.** Le dossier
+      n'est pas terminé : il attend un geste qui n'appartient pas à ce serveur.
+
+### CE QUI A ÉTÉ AJOUTÉ
+
+Huit fichiers, 1 846 lignes ajoutées, 8 retirées — dont un outil qui ne
+venait pas du plan, et dont la section sur les index dit pourquoi.
+
+| Fichier | Ce qui change |
+| --- | --- |
+| `server/src/models/Ticket.js` | `CANAUX` ouvert à `instagram`, deux statuts de plus, le sous-document `instagram`, deux index, `repondreAvant` servi |
+| `server/src/validators/support.validator.js` | Trois jeux de règles, validation croisée selon `type`, bornes des deux formes d'identifiant |
+| `server/src/services/support.service.js` | `enregistrerInstagram`, `instagramAEnvoyer`, `marquerInstagramEnvoyes`, et la bifurcation de `envoyerReponse` |
+| `server/src/controllers/support.controller.js` | Trois gestionnaires, codes 201/200 à l'identique du canal courriel |
+| `server/src/routes/support.routes.js` | Trois routes au niveau « clé de service seule » |
+| `server/tests/support.mjs` | 134 → 252 vérifications, et le ménage des dossiers sans compte |
+| `server/scripts/verifier-index-support.mjs` | **Nouveau.** Compare les index déclarés à ceux qui existent en base ; ne supprime jamais rien |
+| `server/package.json` | La tâche `verifier:index-support` |
+
+Aucune ligne touchée dans les chemins `widget` et `courriel`, ni dans le
+scrutateur Telegram. L'ancienne version de la suite, rejouée telle quelle
+contre le nouveau code, rend 134/134.
+
+### LA CLÉ D'IDEMPOTENCE DÉSIGNE UN ENVOI, JAMAIS UN AUTEUR
+
+Le piège de ce canal était de prendre l'IGSID — l'identifiant de la personne —
+comme clé d'unicité. Il est à portée de main, il est stable, il sert déjà
+d'adresse de réponse.
+
+**Il aurait silencieusement perdu la moitié des demandes.** La même personne
+qui écrit une seconde fois n'aurait jamais obtenu de second dossier : sa clé
+était déjà prise, et sa nouvelle question se serait rattachée à l'ancienne,
+peut-être déjà close. La clé est donc l'identifiant du COMMENTAIRE pour un
+commentaire, le `mid` du MESSAGE pour un message privé — ce qui a été dit, pas
+qui l'a dit. C'est le même idiome que `messageCourriel` : lecture d'abord,
+index unique partiel pour trancher, relecture sur le code 11000.
+
+### DEUX FORMES D'IDENTIFIANT, ET UNE BORNE QUI AURAIT COUPÉ LE CANAL EN DEUX
+
+Première borne écrite : `cleSource` à 64 signes, par analogie avec un
+identifiant de commentaire — dix-sept ou dix-huit chiffres.
+
+**Un `mid` de message privé n'est pas numérique et dépasse couramment la
+centaine de signes** : c'est une chaîne encodée. La borne à 64 aurait laissé
+passer tous les commentaires et refusé tous les messages privés. La panne la
+plus coûteuse à comprendre, parce qu'à moitié silencieuse : le canal aurait
+« marché », et seule une moitié des demandes aurait disparu, avec une erreur
+venue du modèle et non de l'appelant.
+
+Corrigé à 200, comme `messageCourriel`, qui porte la même sorte de valeur :
+l'identifiant opaque d'un message chez un tiers. Et les deux formes se valident
+désormais séparément — `^\d{1,32}$` pour un identifiant Meta numérique,
+l'alphabet base64 borné à 200 pour un `mid`. Un test mesure qu'un `mid` de 42
+signes non numériques passe.
+
+### LE POINT LE PLUS FRAGILE, ET IL EST MAINTENANT MESURÉ
+
+La relève `/service/a-notifier` écarte les dossiers dont l'adresse est en
+domaine réservé (`.local`, `.test`, `.invalid`, `.example`) : ce sont ceux des
+suites de tests, et annoncer à l'exploitant un dossier supprimé dans la minute
+lui donnerait une référence qui ne pointe vers rien.
+
+**Un dossier Instagram n'a AUCUNE adresse** — ni compte peuplé, ni
+`courrielAuteur`. La question restée ouverte le 4 décembre était : passe-t-il
+le filtre, ou est-il écarté comme une adresse de test ? S'il était écarté, le
+canal entier serait MUET — les dossiers s'empileraient en `escalade`, aucune
+annonce ne partirait, et rien ne le signalerait.
+
+Mongo était arrêté ce jour-là. La mesure a été faite aujourd'hui : **il passe**.
+Dans MongoDB, `{ champ: { $not: /motif/ } }` retient aussi les documents où le
+champ est absent.
+
+Et la vérification va PAR PAIRE, sur le même appel : le dossier Instagram est
+présent, un témoin courriel en `.local` déposé juste avant est absent. La
+présence seule n'aurait rien prouvé — elle pourrait venir d'un filtre qui ne
+filtre plus rien.
+
+### LA FENÊTRE DE 24 H NE SE RÉESSAIE PAS
+
+Meta n'autorise la réponse à un message privé que dans les vingt-quatre heures
+qui suivent le dernier message de la personne. `instagram.recuLe` est stocké au
+dépôt, et `repondreAvant` est servi à la relève, pour que l'annonce Telegram
+affiche « à répondre avant … ».
+
+Un échec ordinaire se réessaie trois fois, puis le dossier passe en
+`echec_envoi`. Un délai dépassé, lui, **y passe directement** : deux essais de
+plus échoueraient de la même façon, et la fenêtre ne se rouvrira pas.
+
+La détection a deux voies, et l'ordre compte. n8n connaît le code d'erreur de
+Meta et le dit par un drapeau `fenetreDepassee` : c'est le chemin sûr. Un repli
+lit la signature de Meta dans le texte (`2534022`, ou `outside … window`) pour
+le cas d'un accusé sans drapeau.
+
+- [x] **UN CONTRE-TEST GARDE CE REPLI.** Une expression qui aurait cherché
+      « 24 h » dans un texte libre aurait classé comme DÉFINITIVE une panne
+      passagère mentionnant la durée en passant — le dossier abandonné au
+      premier échec alors qu'un second essai l'aurait fait partir. Le test
+      vérifie qu'une erreur disant « a mis plus de 24 h a repondre » reste en
+      file avec ses trois essais.
+
+### CE QUE LA MISE EN DÉFAUT A RÉVÉLÉ, ET QUE JE N'ATTENDAIS PAS
+
+Les 252 vérifications sont passées du premier coup. Un tout-vert ne prouve rien
+tant qu'on n'a pas vu la suite mordre : la bifurcation de `envoyerReponse` a
+donc été retirée, puis le fichier restauré à l'octet près (empreinte
+`1fa5cc9f473c3952` avant et après).
+
+Quarante vérifications sont tombées. **Mais pas celle que j'attendais.**
+
+Sans la bifurcation, un dossier Instagram part dans le chemin courriel, qui
+cherche une adresse, n'en trouve aucune, et rend `canal: null` — **aucun
+courriel n'est envoyé**. La vérification « aucun courriel n'est parti » reste
+donc au vert sans la bifurcation : à elle seule, elle n'aurait rien détecté.
+
+Ce qui tombe, c'est le triplet `statut` / `reponseEnvoyeeLe` / `reponseCanal`,
+et la file restée vide. La vraie panne n'est pas un mauvais envoi : c'est un
+**dossier clos, marqué comme répondu, dont la réponse n'est jamais partie** —
+mot pour mot le danger que le commentaire de `envoyerReponse` décrit depuis le
+26 octobre pour le canal courriel. La leçon tient pour les prochaines fois :
+sur ce canal, la vérification qui protège n'est pas celle de l'envoi, c'est
+celle de l'état.
+
+### UNE NOTE DE CE JOURNAL ÉTAIT FAUSSE : L'ARBRE DE TRAVAIL EST EN LF
+
+Je travaillais sur la foi d'une note affirmant que tous les fichiers source du
+projet sont en CRLF dans l'arbre de travail. Un outil d'édition forçait donc
+CRLF, et a introduit treize lignes mélangées dans `Ticket.js`.
+
+Mesure : les six fichiers touchés sont en **LF pur**. Seul `docs/SUIVI.md` est
+en CRLF. `git diff` ne s'en plaignait pas, et pour une raison qui vaut d'être
+notée : le dépôt normalise en LF à l'enregistrement, donc une copie de travail
+en LF produit exactement le même diff. Rien n'a été cassé, mais la note était
+fausse et le mélange était invisible.
+
+- [x] L'outil d'édition RELÈVE désormais la fin de ligne dominante du fichier
+      cible et s'y aligne, au lieu d'imposer une forme — et il refuse d'écrire
+      dans un fichier déjà mélangé.
+- [x] `Ticket.js` est revenu en LF pur, vérifié à zéro octet CR.
+
+### LE CONTRAT POUR LE WORKFLOW n8n, QUI RESTE À ÉCRIRE
+
+Côté serveur tout est livré. Les trois routes attendent la clé de service dans
+l'en-tête `x-service-key`, comme `/service/courriel`.
+
+**`POST /api/support/service/instagram`** — dépôt. `type` vaut `commentaire` ou
+`message`. Pour un commentaire : `idCommentaire` (chiffres). Pour un message :
+`idMessage` (le `mid`), `idExpediteur` (l'IGSID, qui est l'adresse de réponse)
+et `recuLe` (date ISO, obligatoire — c'est elle qui porte la fenêtre de 24 h).
+Facultatifs partout : `pseudo` (l'arobase est retirée à l'entrée),
+`lienPublication` (https exigé), `motifEscalade`, `brouillon`. Rend 201 à la
+création, **200 si l'identifiant a déjà été déposé** : un lot rejoué n'a rien à
+interpréter. Un brouillon de moins de dix signes est ignoré, pas refusé — la
+demande ne doit jamais être perdue pour un brouillon raté.
+
+**`GET /api/support/service/instagram/a-envoyer?limite=20`** — la file, le plus
+ancien d'abord. Chaque entrée porte `id`, `reference`, `type`, `texte`,
+`essais`, `recuLe`, et **un seul identifiant de réponse** : `idCommentaire` pour
+un commentaire, `idExpediteur` pour un message. Aucun choix à faire, donc aucun
+moyen de se tromper de destination.
+
+**`POST /api/support/service/instagram/envoyes`** — les accusés :
+`{ envois: [{ id, ok, erreur?, fenetreDepassee? }] }`, vingt au plus. `ok` doit
+être un VRAI booléen (un `"false"` texte est refusé en 400 : lu par un `if`
+ordinaire il clorait un dossier dont la réponse n'est jamais partie). Répond 200
+même quand un envoi a échoué — l'appel HTTP, lui, a réussi ; l'issue de chaque
+dossier est dans le corps.
+
+Le workflow de relève `ccReleveTelegr01` n'a pas besoin d'une nouvelle file :
+un dossier Instagram entre dans `escalade` / `notifieExploitant: false`, c'est-à-dire
+exactement le couple sur lequel il relève déjà. Il lui manque seulement
+l'affichage : `canal === 'instagram'` pour écrire « 📸 Instagram » à la place
+d'une adresse, `instagram.type` pour dire « commentaire » ou « message privé »,
+`instagram.pseudo` pour « @pseudo », et `repondreAvant` pour « à répondre
+avant … ». Les quatre champs sont servis et mesurés.
+
+### UN INDEX DÉCLARÉ N'EST PAS UN INDEX EN BASE, ET LA PRODUCTION NE LE SAVAIT PAS
+
+Trouvé en préparant la liste de ce qu'il faut déployer. `config/db.js` appelle
+`syncIndexes()` **uniquement en développement**, avec un commentaire qui dit
+pourquoi : la construction d'un index peut bloquer une grosse base. La
+précaution est juste.
+
+Mais elle a une conséquence que rien ne vérifiait : **en production, un index
+déclaré dans un schéma peut ne pas exister en base.**
+
+Pour un index de tri, cela coûte de la lenteur. Pour un index UNIQUE, cela
+coûte la garantie elle-même. Ce journal affirme, en section 10 au sujet de
+`messageCourriel` : « le test est un raccourci, l'index est la garantie ».
+S'il n'a jamais été construit sur Atlas, il ne reste que le raccourci — une
+lecture suivie d'une écriture, que deux appels simultanés peuvent croiser. Le
+doublon qu'on croyait structurellement impossible redevient possible, et
+silencieusement.
+
+**Cela vaut pour les deux index posés aujourd'hui, et déjà pour celui du canal
+courriel.** Je ne l'ai pas vérifié sur Atlas : aucun geste sur la production
+sans accord.
+
+- [x] **UN MÉCANISME, PAS UNE CONSIGNE** — `server/scripts/verifier-index-support.mjs`,
+      tâche `npm run verifier:index-support`. Il compare les index déclarés dans
+      le schéma `Ticket` à ceux qui existent en base, et **ne touche à rien par
+      défaut**. Il nomme la base, jamais l'URI, qui porte un mot de passe.
+- [x] **IL NE SUPPRIME JAMAIS RIEN**, et c'est la différence essentielle avec
+      `syncIndexes()`, qui retire les index absents des schémas. Sur une base de
+      production, un index posé à la main a souvent une raison que le code
+      ignore : les orphelins sont SIGNALÉS, pas effacés.
+- [x] **`-- --creer` crée les manquants, un à la fois.** Un index unique refuse
+      de se construire si la collection contient déjà des doublons : le script
+      le dit en clair, parce que la réparation n'est alors pas technique — il
+      faut choisir quel dossier garder.
+- [x] **ÉPROUVÉ EN RETIRANT UN INDEX** de la base locale : le script l'a signalé
+      `MANQUANT`, a refusé d'écrire sans le drapeau, puis l'a recréé et
+      reconfirmé. Onze index déclarés, onze présents en local.
+
+
+### CE QUI RESTE
+
+- [ ] **LES INDEX SUR ATLAS, AVANT TOUT LE RESTE.** Lancer
+      `npm run verifier:index-support` contre la production, en lecture seule,
+      et lire ce qu'il dit des deux index Instagram **et de celui du canal
+      courriel**. S'ils manquent, `-- --creer`. Sans l'index unique, le dépôt
+      Instagram reste idempotent en pratique mais plus par construction.
+- [ ] **Le workflow n8n** : adapter l'affichage de `ccReleveTelegr01`, et créer
+      le flux qui vide la file `a-envoyer` et renvoie les accusés. Côté n8n
+      uniquement — le serveur n'attend rien d'autre.
+- [ ] **Le compte Instagram** : `@coachconnect_officiel` doit être relié à une
+      page Facebook et le jeton Meta posé dans n8n. Le serveur n'en détient
+      aucun et n'en détiendra pas.
+- [ ] **Le back-office** : les deux nouveaux statuts sont filtrables et testés
+      par l'API, mais l'écran React n'a pas encore d'onglet pour eux. Un dossier
+      en `echec_envoi` est atteignable par `?statut=echec_envoi`, pas par un clic.
+- [ ] Reste d'avant, inchangé : `TELEGRAM_SCRUTAGE=actif` sur le serveur et la
+      reconstruction d'image (étape 3), l'étape 6 (réduction de la portée Gmail),
+      la publication de l'écran de consentement Google. Le jeton Gmail réparé le
+      4 décembre expire vers le 11 décembre.
