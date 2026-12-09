@@ -4,8 +4,18 @@
  *  LES INDEX DES TICKETS SONT-ILS BIEN EN PLACE ?
  * ===========================================================================
  *
- *   npm run verifier:index-support            -- lecture seule, ne touche a rien
- *   npm run verifier:index-support -- --creer -- cree les index MANQUANTS
+ *   npm run verifier:index-support
+ *       base du .env (developpement), LECTURE SEULE, ne touche a rien
+ *
+ *   npm run verifier:index-support -- --creer
+ *       base du .env, cree les index MANQUANTS
+ *
+ *   npm run verifier:index-support -- --cible
+ *       base de MONGO_URI_CIBLE (Atlas), LECTURE SEULE
+ *
+ *   npm run verifier:index-support -- --cible --creer --production
+ *       base de MONGO_URI_CIBLE, ECRIT. Les trois drapeaux sont exiges :
+ *       sur une base hebergee, --creer seul est REFUSE.
  *
  * POURQUOI CE SCRIPT EXISTE.
  *
@@ -32,12 +42,43 @@
  * ===========================================================================
  */
 
+import { readFileSync } from 'node:fs';
+
 import mongoose from 'mongoose';
 
 import { config } from '../src/config/env.js';
 import Ticket from '../src/models/Ticket.js';
 
 const creer = process.argv.includes('--creer');
+const versCible = process.argv.includes('--cible');
+const productionAssumee = process.argv.includes('--production');
+
+/**
+ * QUELLE BASE REGARDE-T-ON ?
+ *
+ * Par defaut la base du `.env`, c est-a-dire celle de developpement. La
+ * production se demande par `--cible`, qui lit `MONGO_URI_CIBLE` : la meme
+ * variable que `migrer:atlas` et `verifier:atlas`, pour qu il n y ait pas deux
+ * endroits ou ranger la meme information.
+ *
+ * L URI N EST JAMAIS AFFICHEE, nulle part : elle porte un mot de passe. Le
+ * script ne nomme que la base et dit si elle est hebergee.
+ */
+function uriCible() {
+  if (!versCible) return config.mongoUri;
+
+  if (process.env.MONGO_URI_CIBLE) return process.env.MONGO_URI_CIBLE;
+
+  const env = readFileSync(new URL('../.env', import.meta.url), 'utf8');
+  const ligne = env.split(/\r?\n/).find((l) => l.startsWith('MONGO_URI_CIBLE='));
+  if (!ligne) {
+    console.error(
+      '\nECHEC : --cible demande, mais MONGO_URI_CIBLE est absente de l environnement et de server/.env.'
+    );
+    process.exit(1);
+  }
+  return ligne.slice('MONGO_URI_CIBLE='.length).trim().replace(/^["']|["']$/g, '');
+}
 
 /**
  * LE NOM QUE MONGOOSE DONNERAIT A CET INDEX.
@@ -67,13 +108,31 @@ const resume = (cles, options) => {
 };
 
 async function principal() {
-  await mongoose.connect(config.mongoUri, { serverSelectionTimeoutMS: 10000 });
+  const uri = uriCible();
+  const hebergee = /mongodb\+srv|\.mongodb\.net/i.test(uri);
+
+  /*
+   * ECRIRE SUR LA PRODUCTION DEMANDE DEUX DRAPEAUX, PAS UN.
+   *
+   * `--creer` seul suffit sur la base de developpement, ou se tromper ne coute
+   * rien. Sur une base hebergee il faut AUSSI `--production`, parce que la
+   * construction d un index unique sur une grosse collection peut bloquer les
+   * lectures, et parce qu une faute de frappe ne doit pas pouvoir atteindre
+   * les donnees de production. Le controle a lieu AVANT la connexion.
+   */
+  if (creer && hebergee && !productionAssumee) {
+    console.error('\nREFUS : la cible est une base hebergee, et --creer a ete demande.');
+    console.error('  La lecture seule, elle, est toujours permise : retire --creer.');
+    console.error('  Pour ecrire quand meme : ajouter --production, en connaissance de cause.');
+    process.exit(1);
+  }
+
+  await mongoose.connect(uri, { serverSelectionTimeoutMS: 15000 });
 
   /*
    * ON NOMME LA BASE, JAMAIS L'URI. Elle porte un mot de passe.
    */
   const base = mongoose.connection.name;
-  const hebergee = /mongodb\+srv|\.mongodb\.net/i.test(config.mongoUri);
   console.log(`\nBase : ${base}  (${hebergee ? 'hebergee — ATLAS' : 'locale'})`);
   console.log(`Mode : ${creer ? 'CREATION des index manquants' : 'LECTURE SEULE'}\n`);
 
@@ -123,7 +182,8 @@ async function principal() {
   }
 
   if (!creer) {
-    console.log('\n  Pour les creer : npm run verifier:index-support -- --creer');
+    const drapeaux = hebergee ? '-- --cible --creer --production' : '-- --creer';
+    console.log(`\n  Pour les creer : npm run verifier:index-support ${drapeaux}`);
     console.log('  Rien n a ete ecrit.');
     await mongoose.disconnect();
     return 1;
