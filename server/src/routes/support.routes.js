@@ -15,6 +15,9 @@ import {
   delierTelegramService,
   compteTelegramService,
   courrielService,
+  instagramService,
+  instagramAEnvoyerService,
+  instagramEnvoyesService,
   dossierParReferenceService,
   brouillonService,
   envoyerService,
@@ -35,6 +38,9 @@ import {
   reglesDelierTelegram,
   reglesCompteTelegram,
   reglesCourrielService,
+  reglesInstagramService,
+  reglesInstagramAEnvoyer,
+  reglesInstagramEnvoyes,
   reglesDossierService,
   reglesBrouillonService,
   reglesConsigneBrouillon,
@@ -210,6 +216,51 @@ router.get('/service/telegram/compte', serviceAutorise, reglesCompteTelegram, va
  * C'est pourquoi elle peut se passer de la seconde condition.
  */
 router.post('/service/courriel', serviceAutorise, reglesCourrielService, validate, courrielService);
+
+/**
+ * LE CANAL INSTAGRAM — TROIS ROUTES, LA CLÉ DE SERVICE SEULE.
+ *
+ * MÊME NIVEAU DE CONFIANCE QUE `/service/courriel`, et pour le même motif :
+ * aucune de ces trois routes n'écrit au nom d'un administrateur. La première
+ * dépose un dossier et un brouillon ; les deux autres font circuler un texte
+ * QU'UN HUMAIN A DÉJÀ VALIDÉ depuis Telegram. Celui qui détiendrait la clé
+ * pourrait créer un dossier et lire une file — il ne pourrait pas décider
+ * qu'une réponse part.
+ *
+ * ⚠️ L'ORDRE D'ENREGISTREMENT NE PIÈGE RIEN ICI, et il faut le dire parce que
+ * c'est le défaut classique de ce fichier. `/service/instagram/a-envoyer` est
+ * un chemin FIXE, et il n'existe aucun `/service/instagram/:quelqueChose`
+ * derrière lequel il pourrait se faire prendre pour un paramètre — même
+ * raisonnement que `/service/fiches/recherche` plus haut. Le jour où l'on
+ * ajouterait une route paramétrée sous `/service/instagram/`, elle devrait
+ * être déclarée APRÈS ces deux-là.
+ *
+ * LES DEUX ROUTES DE FILE SONT SÉPARÉES, comme la relève et le marquage plus
+ * bas, et c'est la même leçon : vider la file au moment de la lecture perdrait
+ * la réponse si le POST chez Meta échouait ensuite. Le serveur ne retire un
+ * dossier de la file que lorsque n8n vient dire ce qui s'est passé.
+ */
+router.post(
+  '/service/instagram',
+  serviceAutorise,
+  reglesInstagramService,
+  validate,
+  instagramService
+);
+router.get(
+  '/service/instagram/a-envoyer',
+  serviceAutorise,
+  reglesInstagramAEnvoyer,
+  validate,
+  instagramAEnvoyerService
+);
+router.post(
+  '/service/instagram/envoyes',
+  serviceAutorise,
+  reglesInstagramEnvoyes,
+  validate,
+  instagramEnvoyesService
+);
 
 /**
  * RÉPONDRE À UN DOSSIER, DEPUIS TELEGRAM.

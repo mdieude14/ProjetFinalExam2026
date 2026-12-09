@@ -45,8 +45,65 @@ export const INTENTIONS = [
   'hors_sujet', //  ce qui ne concerne pas le produit
 ];
 
+/**
+ * PAR OÙ LA DEMANDE EST ARRIVÉE — liste fermée, et nommée.
+ *
+ * `widget`    tapée dans l'application, derrière un jeton : l'auteur est un
+ *             compte connu.
+ * `courriel`  écrite à la boîte de support, par quelqu'un qui n'a peut-être
+ *             aucun compte.
+ * `instagram` commentaire ou message privé du compte @coachconnect_officiel,
+ *             relevé par n8n. Pas de compte non plus, et pas même une
+ *             adresse : la réponse repart par Instagram, pas par courriel.
+ */
+export const CANAUX = ['widget', 'courriel', 'instagram'];
+
+/**
+ * LES CANAUX QUI N'ONT AUCUN COMPTE DERRIÈRE EUX.
+ *
+ * `auteur` et `roleAuteur` se déduisent d'un jeton ; ces canaux-là arrivent
+ * derrière la clé de SERVICE, sans utilisateur. Exiger un compte fermerait la
+ * porte à ces demandes, ou obligerait à en inventer un.
+ *
+ * POURQUOI UNE LISTE PLUTÔT QUE DEUX COMPARAISONS. Les deux `required`
+ * ci-dessous testaient `this.canal !== 'courriel'`. Ajouter un canal
+ * imposerait d'y écrire une seconde négation, dans deux endroits distincts —
+ * et d'y penser les deux fois. Le quatrième canal n'aura qu'une entrée à
+ * ajouter ici.
+ */
+export const CANAUX_SANS_COMPTE = ['courriel', 'instagram'];
+
 /** Le ticket est ouvert, tranché par l'agent, ou remonté à un humain. */
-export const STATUTS = ['ouvert', 'resolu', 'escalade', 'clos'];
+export const STATUTS = [
+  'ouvert',
+  'resolu',
+  'escalade',
+  'clos',
+
+  /*
+   * LES DEUX STATUTS DE LA FILE INSTAGRAM, ET POURQUOI `clos` NE SUFFIT PAS.
+   *
+   * Sur le courriel, valider ET envoyer sont le même instant : `envoyerReponse`
+   * passe le dossier à `clos` parce que le message est parti. Sur Instagram, le
+   * serveur ne détient aucun jeton Meta — il DÉPOSE le texte validé, et c'est
+   * n8n qui l'envoie. Entre les deux, le dossier est dans un état qui n'existait
+   * pas : relu par un humain, et pas encore parti.
+   *
+   *   `a_envoyer_instagram`  validé, en attente de n8n. C'est la file que
+   *                          `/service/instagram/a-envoyer` sert.
+   *   `echec_envoi`          n8n a renoncé — trois refus, ou la fenêtre de
+   *                          24 h de Meta dépassée.
+   *
+   * LE CONFONDRE AVEC `clos` AURAIT ANNONCÉ UN ENVOI QUI N'A PAS EU LIEU, ce
+   * que ce modèle refuse déjà ailleurs — voir `reponseCanal`.
+   *
+   * ET LES DEUX SONT FILTRABLES AU BACK-OFFICE SANS RIEN DE PLUS :
+   * `reglesFileTickets` valide sur `[...STATUTS, 'tous']`, donc un dossier en
+   * échec reste consultable au lieu de disparaître de l'écran.
+   */
+  'a_envoyer_instagram',
+  'echec_envoi',
+];
 
 /**
  * LE PARCOURS CHOISI DANS LE WIDGET — une indication, pas une vérité.
@@ -86,6 +143,113 @@ const appelOutilSchema = new Schema(
   { _id: false }
 );
 
+/**
+ * ===========================================================================
+ *  CE QUI VIENT D'INSTAGRAM — et le serveur n'y détient aucun jeton
+ * ===========================================================================
+ *
+ * DEUX FORMES, UN SEUL CANAL. Un commentaire est public et se répond sous la
+ * publication ; un message privé est une conversation. Les deux arrivent par
+ * le même chemin et suivent le même parcours — annonce Telegram, brouillon,
+ * validation — mais la réponse ne repart pas au même endroit, et c'est n8n
+ * qui sait le faire.
+ *
+ * AUCUN JETON META NE VIT ICI. Le serveur dépose le texte validé dans une
+ * file ; n8n, qui détient le jeton, la relève. La file EST la frontière, et
+ * c'est ce qui fait qu'une compromission du serveur ne donne pas la parole
+ * sur le compte Instagram.
+ * ===========================================================================
+ */
+const instagramSchema = new Schema(
+  {
+    type: {
+      type: String,
+      enum: ['commentaire', 'message'],
+      required: true,
+    },
+
+    /**
+     * LA CLÉ D'IDEMPOTENCE, ET ELLE DÉSIGNE CE QUI A ÉTÉ DIT, JAMAIS QUI L'A DIT.
+     *
+     * L'identifiant du commentaire pour un commentaire, celui du MESSAGE (`mid`)
+     * pour un message privé.
+     *
+     * ⚠️ LA PRENDRE SUR L'EXPÉDITEUR AURAIT ÉTÉ UN PIÈGE : l'IGSID identifie une
+     * personne, pas un envoi. La même personne qui écrit une seconde fois
+     * n'obtiendrait jamais de second dossier — sa clé serait déjà prise, et sa
+     * demande serait silencieusement rattachée à la précédente.
+     *
+     * MÊME IDIOME QUE `messageCourriel`, et pas un second : un index unique
+     * partiel. La garantie est structurelle, pas procédurale — voir le
+     * commentaire de ce champ-là.
+     */
+    /*
+     * DEUX CENTS SIGNES, PAS SOIXANTE-QUATRE, et la raison tient au `mid`.
+     *
+     * Un identifiant de commentaire Meta est court — dix-sept ou dix-huit
+     * chiffres. Le `mid` d'un message privé, lui, est une longue chaîne encodée
+     * qui dépasse couramment la centaine de signes. Une borne à 64 aurait donc
+     * laissé passer tous les commentaires et refusé tous les messages privés —
+     * la moitié du canal, et la moitié la plus difficile à diagnostiquer, car
+     * l'erreur serait venue du modèle et non de l'appelant.
+     *
+     * MÊME BORNE QUE `messageCourriel`, qui porte la même sorte de valeur :
+     * l'identifiant opaque d'un message chez un tiers.
+     */
+    cleSource: { type: String, required: true, trim: true, maxlength: 200 },
+
+    /** Le commentaire auquel répondre. Forme Meta : des chiffres seulement. */
+    idCommentaire: { type: String, trim: true, maxlength: 32, match: /^\d+$/ },
+
+    /** L'IGSID de l'expéditeur — l'ADRESSE de réponse d'un message privé. */
+    idExpediteur: { type: String, trim: true, maxlength: 32, match: /^\d+$/ },
+
+    /**
+     * Le pseudo, tel qu'Instagram le donne. Il tient lieu de nom dans l'annonce
+     * Telegram, là où le canal courriel affiche une adresse. 30 signes : la
+     * borne d'Instagram lui-même.
+     */
+    pseudo: { type: String, trim: true, maxlength: 30 },
+
+    /** Facultatif : la publication commentée, pour retrouver le contexte. */
+    lienPublication: { type: String, trim: true, maxlength: 300 },
+
+    /**
+     * QUAND LE MESSAGE EST ARRIVÉ, ET C'EST UNE ÉCHÉANCE, PAS UNE STATISTIQUE.
+     *
+     * Meta n'autorise la réponse à un message privé que dans les 24 heures qui
+     * suivent le dernier message de la personne. Passé ce délai, Instagram
+     * refuse l'envoi — et le dossier n'est pas récupérable par une relance.
+     *
+     * C'est n8n qui fournit cette date : lui seul a lu l'horodatage de Meta. La
+     * recalculer à la création serait fausse dès qu'une relève prend du retard.
+     */
+    recuLe: { type: Date },
+
+    /**
+     * COMBIEN DE FOIS n8n A ESSAYÉ. Trois refus et le dossier passe en
+     * `echec_envoi` : sans compteur, un envoi impossible se rejouerait
+     * indéfiniment et la file ne se viderait jamais.
+     */
+    essais: { type: Number, default: 0, min: 0 },
+
+    /** Le dernier refus, tel que Meta l’a formulé. Cité, jamais deviné. */
+    derniereErreur: { type: String, trim: true, maxlength: 300 },
+
+    /** Quand n8n a confirmé l’envoi. */
+    envoyeLe: { type: Date },
+  },
+  { _id: false }
+);
+
+/**
+ * LA FENÊTRE DE RÉPONSE DE META, EN HEURES. Elle ne vit qu'ici : l'annonce
+ * Telegram reçoit une ÉCHÉANCE calculée, pas la constante à recalculer de son
+ * côté. Deux exemplaires de cette règle divergeraient le jour où Meta la
+ * changerait.
+ */
+export const FENETRE_INSTAGRAM_H = 24;
+
 const ticketSchema = new Schema(
   {
     /**
@@ -101,9 +265,24 @@ const ticketSchema = new Schema(
      */
     canal: {
       type: String,
-      enum: ['widget', 'courriel'],
+      enum: CANAUX,
       default: 'widget',
       index: true,
+    },
+
+    /**
+     * CE QUI VIENT D'INSTAGRAM — requis sur ce canal, absent sur les autres.
+     *
+     * Le `required` conditionnel est ce qui empêche un dossier `instagram` sans
+     * clé de source : il serait alors hors de l'index unique — qui ne contraint
+     * que les documents portant le champ — donc sans protection contre le
+     * doublon, et sans destinataire pour la réponse.
+     */
+    instagram: {
+      type: instagramSchema,
+      required: function () {
+        return this.canal === 'instagram';
+      },
     },
 
     /**
@@ -157,7 +336,7 @@ const ticketSchema = new Schema(
       type: Schema.Types.ObjectId,
       ref: 'User',
       required: function () {
-        return this.canal !== 'courriel';
+        return !CANAUX_SANS_COMPTE.includes(this.canal);
       },
       index: true,
     },
@@ -167,7 +346,7 @@ const ticketSchema = new Schema(
       type: String,
       enum: ['utilisateur', 'coach', 'admin'],
       required: function () {
-        return this.canal !== 'courriel';
+        return !CANAUX_SANS_COMPTE.includes(this.canal);
       },
     },
 
@@ -366,7 +545,7 @@ const ticketSchema = new Schema(
      * configuré. On l'enregistre pour ne pas annoncer un envoi qui n'a pas eu
      * lieu — l'écart se voit, au lieu de se deviner.
      */
-    reponseCanal: { type: String, enum: ['smtp', 'boite'] },
+    reponseCanal: { type: String, enum: ['smtp', 'boite', 'instagram'] },
 
     /** Quand l'auteur a vu, dans le widget, qu'une réponse lui était partie. */
     vueParAuteurLe: { type: Date },
@@ -423,6 +602,48 @@ ticketSchema.index(
 ticketSchema.index(
   { messageCourriel: 1 },
   { unique: true, partialFilterExpression: { messageCourriel: { $exists: true } } }
+);
+
+/**
+ * L'IDEMPOTENCE DE LA RELÈVE INSTAGRAM : un commentaire ou un message, un dossier.
+ *
+ * MÊME IDIOME QUE CI-DESSUS, ET C'EST VOLONTAIRE — un seul idiome d'idempotence
+ * dans ce projet, pas deux. Unique et PARTIEL : sans le filtre, tous les dossiers
+ * du widget et du courriel compteraient comme portant la même valeur absente, et
+ * la base n’en accepterait qu’un seul en tout.
+ *
+ * `$exists: true` ET NON `{ $ne: null }`, pour la raison écrite plus haut :
+ * Mongoose n'écrit pas un champ laissé à `undefined`, donc les dossiers des deux
+ * autres canaux ne portent pas la clé du tout.
+ */
+ticketSchema.index(
+  { 'instagram.cleSource': 1 },
+  {
+    unique: true,
+    partialFilterExpression: { 'instagram.cleSource': { $exists: true } },
+  }
+);
+
+/**
+ * LA FILE D'ENVOI INSTAGRAM, les plus anciens d'abord.
+ *
+ * PARTIEL, comme la file d'annonce : les dossiers en attente d'envoi seront
+ * toujours une poignée face à des milliers de dossiers clos, et un index plein
+ * les ferait tous porter le poids de cette requête.
+ */
+ticketSchema.index(
+  { statut: 1, createdAt: 1 },
+  {
+    /*
+     * UN NOM EXPLICITE, ET IL EST OBLIGATOIRE ICI. Cet index a le MÊME motif de
+     * clés que la file d'escalade ci-dessus, et seul son filtre partiel diffère.
+     * Sans nom, Mongoose en déduirait `statut_1_createdAt_1` pour les deux, et le
+     * second serait refusé par MongoDB — ou, pire, silencieusement confondu avec
+     * le premier, donc jamais utilisé par la file d'envoi.
+     */
+    name: 'file_envoi_instagram',
+    partialFilterExpression: { statut: 'a_envoyer_instagram' },
+  }
 );
 
 /* ------------------------------------------------------------------ *
@@ -518,6 +739,29 @@ ticketSchema.methods.versionExploitant = function () {
      */
     canal: this.canal,
     courrielAuteur: this.courrielAuteur,
+    /*
+     * CE QUI VIENT D'INSTAGRAM TIENT LIEU D'ADRESSE. Sur ce canal, `auteur` et
+     * `courrielAuteur` sont vides tous les deux : sans ce bloc, l'annonce
+     * Telegram et le back-office afficheraient un dossier sans savoir à qui il
+     * répond.
+     */
+    instagram: this.instagram,
+    /*
+     * L'ÉCHÉANCE, CALCULÉE ICI ET NULLE PART AILLEURS.
+     *
+     * Meta refuse une réponse à un message privé passé 24 h. L'annonce Telegram
+     * doit pouvoir écrire « à répondre avant … » — mais lui faire refaire le
+     * calcul mettrait la règle de Meta à deux endroits, et le jour où elle
+     * change, un seul des deux serait corrigé.
+     *
+     * ABSENTE QUAND `recuLe` L'EST, et ce n'est pas une omission : un commentaire
+     * n'a pas de fenêtre de réponse. Un champ toujours présent laisserait croire
+     * à une échéance là où il n’y en a aucune.
+     */
+    repondreAvant:
+      this.instagram?.recuLe
+        ? new Date(this.instagram.recuLe.getTime() + FENETRE_INSTAGRAM_H * 3600 * 1000)
+        : undefined,
     /*
      * LE PARCOURS, L'OBJET ET L'ESCALADE FORCÉE VONT ENSEMBLE DANS LA VUE.
      * Sans l'escalade forcée, l'exploitant verrait « support client » sans

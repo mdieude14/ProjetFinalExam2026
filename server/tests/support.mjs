@@ -103,7 +103,33 @@ const bdd = clientMongo.db();
 
 const motifTest = /@supporttest[.]local$/;
 
+/*
+ * LE MARQUEUR DES DOSSIERS INSTAGRAM DE LA SUITE.
+ *
+ * Un identifiant Meta est numérique : impossible d'y glisser un préfixe
+ * « test ». Le pseudo, lui, est libre — c'est donc lui qui porte la marque,
+ * et le ménage s'y accroche.
+ */
+const MOTIF_PSEUDO_IG = /^ctest\d+$/;
+
 async function purger() {
+  /*
+   * DEUX CANAUX SANS COMPTE, DONC UN MÉNAGE QUE LA BOUCLE PAR COMPTE NE FAIT PAS.
+   *
+   * Le ménage ci-dessous ne voit que les dossiers qui ont un `auteur`. Un
+   * dossier `courriel` et un dossier `instagram` n'en ont aucun — c'est leur
+   * définition même, et `auteur` y est explicitement facultatif. Sans cette
+   * première requête, chaque passage de la suite laisserait derrière lui des
+   * dossiers ESCALADÉS ET NON ANNONCÉS, que la relève servirait ensuite à
+   * l'exploitant : une référence Telegram qui ne pointe vers rien.
+   */
+  await bdd.collection('tickets').deleteMany({
+    $or: [
+      { courrielAuteur: motifTest },
+      { canal: 'instagram', 'instagram.pseudo': MOTIF_PSEUDO_IG },
+    ],
+  });
+
   const comptes = await bdd.collection('users')
     .find({ email: motifTest }, { projection: { _id: 1 } }).toArray();
   const ids = comptes.map((u) => u._id);
@@ -1380,6 +1406,624 @@ const suppressionMalFormee = await appel('/admin/support/tickets/pas-un-identifi
 });
 ok('un identifiant mal formé -> 400, à l’entrée', suppressionMalFormee.statut === 400,
   `statut ${suppressionMalFormee.statut}`);
+
+/* ================================================================== *
+ *  LE CANAL INSTAGRAM
+ * ================================================================== *
+ *
+ *  CE QUE CETTE SECTION DÉFEND, ET POURQUOI C'EST DIFFÉRENT DU RESTE.
+ *
+ *  Sur les deux autres canaux, valider une réponse VEUT DIRE L'ENVOYER : le
+ *  serveur parle à l'utilisateur. Sur Instagram, il ne peut pas — le jeton
+ *  Meta reste dans n8n. Valider veut donc dire « METTRE EN FILE », et tout
+ *  l'enjeu est qu'aucune partie du code ne confonde les deux.
+ *
+ *  Les vérifications en gras sont celles qui échoueraient si cette confusion
+ *  s'installait : un dossier clos sans que rien ne soit parti, un « réponse
+ *  envoyée » affiché à l'auteur, un courriel expédié vers une adresse qui
+ *  n'existe pas, ou une file qui tourne sans fin sur un envoi impossible.
+ * ================================================================== */
+
+const { existsSync, readdirSync, unlinkSync } = await import('node:fs');
+const { join } = await import('node:path');
+const { fileURLToPath: versChemin } = await import('node:url');
+const BOITE = versChemin(new URL('../.boite-mails/', import.meta.url));
+
+section('Instagram — le dépôt par n8n');
+
+const PSEUDO_IG = `ctest${S}`;
+let compteurIG = 0;
+/* Un identifiant Meta est numérique : on en fabrique d'uniques depuis l'horodatage. */
+const idIG = () => `${S}${String((compteurIG += 1)).padStart(3, '0')}`;
+/* Un `mid` ne l'est pas : c'est une chaîne encodée, sans deux-points. */
+const midIG = (suffixe) => `aWdfZG1fMToxNzg0MTQwNDA4${S}${suffixe}==`;
+
+const deposerIG = (corps) =>
+  appel('/support/service/instagram', { methode: 'POST', cleService: CLE_SERVICE, corps });
+const parCleIG = (cle) => bdd.collection('tickets').findOne({ 'instagram.cleSource': cle });
+
+/*
+ * LE TÉMOIN COURRIEL, DÉPOSÉ MAINTENANT ET UTILISÉ DEUX FOIS PLUS BAS.
+ *
+ * Il sert d'ancrage à deux affirmations d'ABSENCE, qui ne prouveraient rien
+ * sans lui : « un dossier Instagram passe le filtre des domaines réservés »
+ * (lui doit être écarté du même appel) et « aucun courriel n'est parti »
+ * (lui doit en faire partir un, mesuré par le même compteur).
+ */
+const COURRIEL_TEMOIN = `temoin${S}${DOM}`;
+const depotTemoin = await appel('/support/service/courriel', {
+  methode: 'POST',
+  cleService: CLE_SERVICE,
+  corps: {
+    expediteur: COURRIEL_TEMOIN,
+    sujet: 'Témoin de mesure',
+    question: 'Comment résilier mon abonnement ?',
+    brouillon: BROUILLON,
+    messageId: `temoin-${S}`,
+  },
+});
+ok('témoin : un dossier COURRIEL est déposé -> 201', depotTemoin.statut === 201,
+  `statut ${depotTemoin.statut}`);
+const idTemoin = depotTemoin.json?.dossier?._id;
+
+/* ----- 1. Un commentaire ----- */
+
+const CLE_COM = idIG();
+const corpsCom = {
+  type: 'commentaire',
+  idCommentaire: CLE_COM,
+  idExpediteur: idIG(),
+  pseudo: `@${PSEUDO_IG}`,
+  lienPublication: 'https://www.instagram.com/p/Cabc123XYZ/',
+  question: 'Est-ce que l’abonnement coach se résilie à tout moment ?',
+  brouillon: BROUILLON,
+};
+
+const depotCom = await deposerIG(corpsCom);
+ok('un commentaire déposé -> 201', depotCom.statut === 201, `statut ${depotCom.statut}`);
+const idCom = depotCom.json?.dossier?._id;
+
+const dCom = await parCleIG(CLE_COM);
+ok('le canal vaut « instagram » en base', dCom?.canal === 'instagram', dCom?.canal);
+ok('le dossier entre dans la file d’annonce Telegram EXISTANTE — escaladé, non annoncé',
+  dCom?.statut === 'escalade' && dCom?.notifieExploitant === false,
+  `${dCom?.statut} / notifie=${dCom?.notifieExploitant}`);
+ok('la clé d’idempotence est l’identifiant du COMMENTAIRE',
+  dCom?.instagram?.cleSource === CLE_COM, dCom?.instagram?.cleSource);
+ok('le brouillon de l’agent est conservé, et signé comme tel',
+  dCom?.brouillonReponse === BROUILLON && dCom?.brouillonOrigine === 'agent',
+  dCom?.brouillonOrigine);
+ok('**aucune adresse ni aucun compte n’a été inventé** — ce canal n’en a pas',
+  !dCom?.courrielAuteur && !dCom?.auteur,
+  `courriel=${dCom?.courrielAuteur} auteur=${dCom?.auteur}`);
+ok('l’arobase du pseudo a été retirée à l’entrée',
+  dCom?.instagram?.pseudo === PSEUDO_IG, dCom?.instagram?.pseudo);
+ok('le motif d’escalade dit d’où vient la demande',
+  /commentaire reçu sur Instagram/.test(dCom?.motifEscalade ?? ''), dCom?.motifEscalade);
+
+/* ----- 2. Idempotence ----- */
+
+const depotBis = await deposerIG(corpsCom);
+ok('le MÊME identifiant redéposé -> 200, et non 201', depotBis.statut === 200,
+  `statut ${depotBis.statut}`);
+ok('la réponse le dit : nouveau = false', depotBis.json?.nouveau === false,
+  String(depotBis.json?.nouveau));
+ok('et c’est le même dossier qui est rendu',
+  String(depotBis.json?.dossier?._id) === String(idCom));
+const combienCom = await bdd.collection('tickets').countDocuments({ 'instagram.cleSource': CLE_COM });
+ok('**un seul dossier en base** — l’index unique partiel a tenu', combienCom === 1,
+  `${combienCom} dossier(s)`);
+
+/* ----- 3. Un rejeu n'écrase pas le travail de l'humain ----- */
+
+const TEXTE_HUMAIN =
+  'Oui, la résiliation est possible à tout moment depuis votre espace, sans frais.';
+const corrige = await appel(`/admin/support/tickets/${idCom}/brouillon`, {
+  methode: 'PATCH',
+  token: jetonAdmin,
+  corps: { texte: TEXTE_HUMAIN },
+});
+ok('l’exploitant réécrit le brouillon -> 200', corrige.statut === 200, `statut ${corrige.statut}`);
+
+await deposerIG({ ...corpsCom, brouillon: 'Un autre brouillon d’agent, arrivé plus tard.' });
+const apresRejeu = await parCleIG(CLE_COM);
+ok('**un rejeu de n8n n’écrase PAS le brouillon relu par l’humain**',
+  apresRejeu?.brouillonReponse === TEXTE_HUMAIN,
+  (apresRejeu?.brouillonReponse ?? '').slice(0, 45));
+
+/* ----- 4. Un message privé ----- */
+
+const CLE_MSG = midIG('AAx');
+const IGSID = idIG();
+const RECU_LE = new Date(Date.now() - 2 * 3600 * 1000);
+
+const depotMsg = await deposerIG({
+  type: 'message',
+  idMessage: CLE_MSG,
+  idExpediteur: IGSID,
+  pseudo: PSEUDO_IG,
+  recuLe: RECU_LE.toISOString(),
+  question: 'Bonjour, je n’arrive pas à réserver une séance pour samedi.',
+  brouillon: BROUILLON,
+});
+ok('un message privé déposé -> 201', depotMsg.statut === 201, `statut ${depotMsg.statut}`);
+const idMsg = depotMsg.json?.dossier?._id;
+
+const dMsg = await parCleIG(CLE_MSG);
+ok(`un mid non numérique de ${CLE_MSG.length} signes est accepté`, Boolean(dMsg),
+  dMsg ? '' : 'dossier introuvable');
+ok('la clé d’idempotence est le `mid`, pas l’IGSID',
+  dMsg?.instagram?.cleSource === CLE_MSG && dMsg?.instagram?.cleSource !== IGSID);
+ok('l’IGSID est rangé comme ADRESSE de réponse',
+  dMsg?.instagram?.idExpediteur === IGSID, dMsg?.instagram?.idExpediteur);
+ok('aucun identifiant de commentaire sur un message privé',
+  dMsg?.instagram?.idCommentaire === undefined, String(dMsg?.instagram?.idCommentaire));
+
+const attenduAvant = new Date(RECU_LE.getTime() + 24 * 3600 * 1000).toISOString();
+ok('« à répondre avant … » = réception + 24 h',
+  depotMsg.json?.dossier?.repondreAvant &&
+    new Date(depotMsg.json.dossier.repondreAvant).toISOString() === attenduAvant,
+  String(depotMsg.json?.dossier?.repondreAvant));
+
+/* La même personne qui réécrit : un SECOND dossier, et sans brouillon. */
+const CLE_MSG2 = midIG('BBy');
+const depotMsg2 = await deposerIG({
+  type: 'message',
+  idMessage: CLE_MSG2,
+  idExpediteur: IGSID,
+  pseudo: PSEUDO_IG,
+  recuLe: new Date().toISOString(),
+  question: 'Et pour dimanche matin, c’est possible ?',
+});
+ok('**la MÊME personne qui réécrit obtient un SECOND dossier** — la clé désigne un envoi, pas un auteur',
+  depotMsg2.statut === 201, `statut ${depotMsg2.statut}`);
+const dMsg2 = await parCleIG(CLE_MSG2);
+ok('un dépôt SANS brouillon est accepté, et s’escalade quand même',
+  dMsg2?.statut === 'escalade' && !dMsg2?.brouillonReponse,
+  `${dMsg2?.statut} / "${dMsg2?.brouillonReponse ?? ''}"`);
+
+/* Un brouillon trop court vaut « pas de brouillon ». */
+const CLE_COURT = idIG();
+await deposerIG({
+  type: 'commentaire',
+  idCommentaire: CLE_COURT,
+  pseudo: PSEUDO_IG,
+  question: 'Vous proposez du padel ?',
+  brouillon: 'Oui !',
+});
+const dCourtIG = await parCleIG(CLE_COURT);
+ok('**un brouillon de cinq signes est ignoré, pas stocké** — « Oui ! » ne doit pas pouvoir être validé tel quel',
+  !dCourtIG?.brouillonReponse, `"${dCourtIG?.brouillonReponse ?? ''}"`);
+ok('mais la demande, elle, est bien enregistrée', dCourtIG?.statut === 'escalade', dCourtIG?.statut);
+
+/* ================================================================== *
+ *  LA PORTE RESTE FERMÉE
+ * ================================================================== */
+
+section('Instagram — la porte reste fermée');
+
+const sansCleIG = await appel('/support/service/instagram', {
+  methode: 'POST',
+  corps: { type: 'commentaire', idCommentaire: idIG(), question: 'Bonjour, une question.' },
+});
+ok('**dépôt sans clé de service -> 401**', sansCleIG.statut === 401, `statut ${sansCleIG.statut}`);
+
+const fileSansCle = await appel('/support/service/instagram/a-envoyer');
+ok('**file sans clé de service -> 401**', fileSansCle.statut === 401, `statut ${fileSansCle.statut}`);
+
+const accuseSansCle = await appel('/support/service/instagram/envoyes', {
+  methode: 'POST',
+  corps: { envois: [{ id: String(idCom), ok: true }] },
+});
+ok('**accusé sans clé de service -> 401**', accuseSansCle.statut === 401,
+  `statut ${accuseSansCle.statut}`);
+
+const mauvaiseCleIG = await appel('/support/service/instagram/a-envoyer', {
+  cleService: 'une-cle-qui-n-existe-pas',
+});
+ok('une clé erronée -> 401, et non 403', mauvaiseCleIG.statut === 401, `statut ${mauvaiseCleIG.statut}`);
+
+/*
+ * UN JETON D'ADMINISTRATEUR N'OUVRE PAS CES ROUTES, et c'est délibéré :
+ * `serviceAutorise` s'utilise SEUL. Un humain passe par le back-office.
+ */
+const avecJeton = await appel('/support/service/instagram/a-envoyer', { token: jetonAdmin });
+ok('**même un jeton d’administrateur ne les ouvre pas** — la clé de service seule les gouverne',
+  avecJeton.statut === 401, `statut ${avecJeton.statut}`);
+
+const avantInvalides = await bdd.collection('tickets').countDocuments({ canal: 'instagram' });
+
+const entreesInvalides = [
+  ['sans type', { idCommentaire: idIG(), question: 'Bonjour, une question.' }],
+  ['type hors liste', { type: 'story', idCommentaire: idIG(), question: 'Bonjour, une question.' }],
+  ['commentaire sans identifiant', { type: 'commentaire', question: 'Bonjour, une question.' }],
+  ['identifiant non numérique', { type: 'commentaire', idCommentaire: 'abc123', question: 'Bonjour.' }],
+  ['identifiant de 40 chiffres', { type: 'commentaire', idCommentaire: '1'.repeat(40), question: 'Bonjour.' }],
+  ['message sans expéditeur', { type: 'message', idMessage: midIG('ZZz'), recuLe: new Date().toISOString(), question: 'Bonjour.' }],
+  ['message sans date de réception', { type: 'message', idMessage: midIG('YYy'), idExpediteur: idIG(), question: 'Bonjour.' }],
+  ['message avec une date illisible', { type: 'message', idMessage: midIG('XXx'), idExpediteur: idIG(), recuLe: 'hier', question: 'Bonjour.' }],
+  ['pseudo invalide', { type: 'commentaire', idCommentaire: idIG(), pseudo: 'pas un pseudo !', question: 'Bonjour.' }],
+  ['lien en http', { type: 'commentaire', idCommentaire: idIG(), lienPublication: 'http://instagram.com/p/x', question: 'Bonjour.' }],
+  ['question trop courte', { type: 'commentaire', idCommentaire: idIG(), question: '?' }],
+  ['brouillon de 4001 signes', { type: 'commentaire', idCommentaire: idIG(), question: 'Bonjour.', brouillon: 'x'.repeat(4001) }],
+];
+
+for (const [nom, corps] of entreesInvalides) {
+  const r = await deposerIG(corps);
+  ok(`refusé à l’entrée : ${nom} -> 400`, r.statut === 400, `statut ${r.statut}`);
+}
+
+const apresInvalides = await bdd.collection('tickets').countDocuments({ canal: 'instagram' });
+ok('**et aucune de ces douze entrées n’a créé de dossier** — le refus est à l’entrée, pas en base',
+  apresInvalides === avantInvalides, `${avantInvalides} -> ${apresInvalides}`);
+
+/* ================================================================== *
+ *  L'ANNONCE TELEGRAM
+ * ================================================================== */
+
+section('Instagram — l’annonce Telegram');
+
+const releveIG = await appel('/support/service/a-notifier?limite=50', { cleService: CLE_SERVICE });
+ok('la relève répond 200', releveIG.statut === 200, `statut ${releveIG.statut}`);
+
+const relevesIG = releveIG.json?.tickets ?? [];
+const ligneCom = relevesIG.find((t) => String(t._id) === String(idCom));
+const temoinReleve = relevesIG.some((t) => String(t._id) === String(idTemoin));
+
+/*
+ * LE POINT LE PLUS FRAGILE DE TOUT LE CANAL, ET IL SE MESURE ICI.
+ *
+ * La relève écarte les dossiers dont l'adresse est en domaine réservé. Un
+ * dossier Instagram n'a AUCUNE adresse — ni compte peuplé, ni `courrielAuteur`.
+ * Si le filtre l'écartait au même titre qu'une adresse de test, le canal
+ * entier serait MUET : les dossiers s'empileraient en « escalade », aucune
+ * annonce ne partirait, et rien ne le signalerait.
+ *
+ * LES DEUX VÉRIFICATIONS VONT PAR PAIRE, sur le MÊME appel : le dossier
+ * Instagram est présent, le témoin courriel en `.local` est absent. Seule la
+ * paire conclut — la présence seule pourrait venir d'un filtre qui ne filtre
+ * plus rien.
+ */
+ok('**un dossier Instagram figure dans la relève SANS le drapeau `reserves`**',
+  Boolean(ligneCom), `${relevesIG.length} dossier(s) relevés`);
+ok('**ancrage : dans le MÊME appel, le témoin courriel en domaine réservé est bien écarté**',
+  temoinReleve === false,
+  temoinReleve ? 'le filtre des domaines réservés ne joue plus : la ligne ci-dessus ne prouve rien' : '');
+
+ok('la relève sert le canal — de quoi écrire « 📸 Instagram » à la place d’une adresse',
+  ligneCom?.canal === 'instagram', ligneCom?.canal);
+ok('et le type — de quoi distinguer « commentaire » de « message privé »',
+  ligneCom?.instagram?.type === 'commentaire', ligneCom?.instagram?.type);
+ok('et le pseudo — de quoi écrire « @pseudo »',
+  ligneCom?.instagram?.pseudo === PSEUDO_IG, ligneCom?.instagram?.pseudo);
+ok('et le lien de la publication, pour relire le contexte',
+  ligneCom?.instagram?.lienPublication === corpsCom.lienPublication,
+  ligneCom?.instagram?.lienPublication);
+ok('**aucune adresse de courriel n’est servie pour un dossier Instagram**',
+  !ligneCom?.courrielAuteur, String(ligneCom?.courrielAuteur));
+
+const ligneMsg = relevesIG.find((t) => String(t._id) === String(idMsg));
+ok('et « à répondre avant … » accompagne un message privé',
+  Boolean(ligneMsg?.repondreAvant), String(ligneMsg?.repondreAvant));
+ok('tandis qu’un commentaire n’en porte pas — il n’a pas cette fenêtre',
+  ligneCom?.repondreAvant === undefined, String(ligneCom?.repondreAvant));
+
+/* ================================================================== *
+ *  LA VALIDATION NE POSTE RIEN
+ * ================================================================== */
+
+section('Instagram — la validation met en file, elle n’envoie pas');
+
+const mailsTest = () =>
+  existsSync(BOITE) ? readdirSync(BOITE).filter((n) => n.includes('supporttest.local')) : [];
+const avantEnvois = mailsTest().length;
+
+/* Le témoin : la MÊME mesure doit savoir voir un envoi. */
+const envoiTemoin = await appel(`/admin/support/tickets/${idTemoin}/envoyer`, {
+  methode: 'POST',
+  token: jetonAdmin,
+});
+ok('témoin : valider un dossier COURRIEL -> 200', envoiTemoin.statut === 200,
+  `statut ${envoiTemoin.statut}`);
+ok('témoin : et le canal rendu est « boite »', envoiTemoin.json?.canal === 'boite',
+  String(envoiTemoin.json?.canal));
+const apresTemoin = mailsTest().length;
+ok('**témoin : la mesure DÉTECTE bien un envoi** — sans quoi « aucun courriel » ne prouverait rien',
+  apresTemoin === avantEnvois + 1, `${avantEnvois} -> ${apresTemoin}`);
+
+/* Et maintenant Instagram, avec le même compteur. */
+const envoiCom = await appel(`/admin/support/tickets/${idCom}/envoyer`, {
+  methode: 'POST',
+  token: jetonAdmin,
+});
+ok('valider un dossier Instagram -> 200', envoiCom.statut === 200, `statut ${envoiCom.statut}`);
+ok('et le canal rendu est « instagram »', envoiCom.json?.canal === 'instagram',
+  String(envoiCom.json?.canal));
+ok('**AUCUN courriel n’est parti** — mesuré par le compteur que le témoin vient de valider',
+  mailsTest().length === apresTemoin, `${apresTemoin} -> ${mailsTest().length}`);
+
+const comValide = await relireDossier(idCom);
+ok('le statut passe à « a_envoyer_instagram », pas à « clos »',
+  comValide?.statut === 'a_envoyer_instagram', comValide?.statut);
+ok('**`reponseEnvoyeeLe` reste VIDE** — rien n’est parti, et le widget ne doit pas dire l’inverse',
+  !comValide?.reponseEnvoyeeLe, String(comValide?.reponseEnvoyeeLe));
+ok('**`reponseCanal` reste VIDE** — il ne s’écrit qu’au retour de n8n',
+  !comValide?.reponseCanal, String(comValide?.reponseCanal));
+ok('le texte mis en file est celui que l’humain avait relu',
+  comValide?.reponseExploitant === TEXTE_HUMAIN,
+  (comValide?.reponseExploitant ?? '').slice(0, 45));
+ok('et l’exploitant qui a validé est nommé',
+  Boolean(comValide?.traitePar) && Boolean(comValide?.traiteLe));
+
+const envoiEncore = await appel(`/admin/support/tickets/${idCom}/envoyer`, {
+  methode: 'POST',
+  token: jetonAdmin,
+});
+ok('**une seconde validation -> 409** — le verrou porte sur le statut, puisque rien n’est parti',
+  envoiEncore.statut === 409, `statut ${envoiEncore.statut}`);
+
+/*
+ * LA PORTE TELEGRAM, SERVIE PAR LA MÊME BIFURCATION.
+ *
+ * Deux points d'entrée valident un brouillon. Le branchement vit dans le
+ * service, pas dans les contrôleurs, précisément pour qu'ils ne puissent pas
+ * diverger : cette vérification est ce qui le prouve.
+ */
+await majExploitant({ 'telegram.conversation': CONVERSATION_TEST });
+const envoiTelegram = await appel(`/support/service/tickets/${String(idMsg).slice(-8)}/envoyer`, {
+  methode: 'POST',
+  cleService: CLE_SERVICE,
+  corps: { conversation: CONVERSATION_TEST },
+});
+ok('**la validation depuis TELEGRAM prend la même bifurcation** -> 200, canal « instagram »',
+  envoiTelegram.statut === 200 && envoiTelegram.json?.canal === 'instagram',
+  `statut ${envoiTelegram.statut}, canal ${envoiTelegram.json?.canal}`);
+const msgValide = await relireDossier(idMsg);
+ok('et le dossier est en file, sans date d’envoi',
+  msgValide?.statut === 'a_envoyer_instagram' && !msgValide?.reponseEnvoyeeLe,
+  msgValide?.statut);
+
+/* ================================================================== *
+ *  LA FILE DES RÉPONSES À POSTER
+ * ================================================================== */
+
+section('Instagram — la file des réponses à poster');
+
+const fileIG = await appel('/support/service/instagram/a-envoyer', { cleService: CLE_SERVICE });
+ok('la file répond 200', fileIG.statut === 200, `statut ${fileIG.statut}`);
+
+const envoisIG = fileIG.json?.envois ?? [];
+const eCom = envoisIG.find((e) => String(e.id) === String(idCom));
+const eMsg = envoisIG.find((e) => String(e.id) === String(idMsg));
+ok('les deux dossiers validés y figurent', Boolean(eCom) && Boolean(eMsg),
+  `${envoisIG.length} dans la file`);
+ok('le plus ancien d’abord — c’est une file d’attente, pas une archive',
+  Boolean(eCom) && Boolean(eMsg) && envoisIG.indexOf(eCom) < envoisIG.indexOf(eMsg));
+ok('un commentaire porte l’identifiant du commentaire', eCom?.idCommentaire === CLE_COM,
+  String(eCom?.idCommentaire));
+ok('**et PAS d’IGSID** — n8n n’a aucun choix à faire, donc aucun moyen de se tromper',
+  eCom?.idExpediteur === undefined, String(eCom?.idExpediteur));
+ok('un message privé porte l’IGSID', eMsg?.idExpediteur === IGSID, String(eMsg?.idExpediteur));
+ok('**et PAS d’identifiant de commentaire**', eMsg?.idCommentaire === undefined,
+  String(eMsg?.idCommentaire));
+ok('le texte à poster est le texte validé', eCom?.texte === TEXTE_HUMAIN,
+  (eCom?.texte ?? '').slice(0, 45));
+ok('**la clé d’idempotence n’est pas servie** — elle ne sert pas à envoyer',
+  eCom !== undefined && !('cleSource' in eCom));
+ok('la référence courte accompagne, pour que le journal de n8n soit lisible',
+  eCom?.reference === String(idCom).slice(-8), eCom?.reference);
+ok('le compteur d’essais est servi, à zéro', eCom?.essais === 0, String(eCom?.essais));
+
+const fileUne = await appel('/support/service/instagram/a-envoyer?limite=1', {
+  cleService: CLE_SERVICE,
+});
+ok('la limite est respectée', (fileUne.json?.envois ?? []).length === 1,
+  String(fileUne.json?.envois?.length));
+const fileTrop = await appel('/support/service/instagram/a-envoyer?limite=50', {
+  cleService: CLE_SERVICE,
+});
+ok('une limite au-delà de 20 -> 400', fileTrop.statut === 400, `statut ${fileTrop.statut}`);
+
+/* ================================================================== *
+ *  LES ACCUSÉS D'ENVOI
+ * ================================================================== */
+
+section('Instagram — les accusés d’envoi');
+
+const accuser = (envois) =>
+  appel('/support/service/instagram/envoyes', {
+    methode: 'POST',
+    cleService: CLE_SERVICE,
+    corps: { envois },
+  });
+
+const accuseOk = await accuser([{ id: String(idCom), ok: true }]);
+ok('un accusé « posté » -> 200', accuseOk.statut === 200, `statut ${accuseOk.statut}`);
+ok('l’état rendu est « clos »', accuseOk.json?.resultats?.[0]?.etat === 'clos',
+  accuseOk.json?.resultats?.[0]?.etat);
+
+const comClos = await relireDossier(idCom);
+ok('le dossier est clos', comClos?.statut === 'clos', comClos?.statut);
+ok('**`reponseCanal` vaut ENFIN « instagram »** — écrit au retour de n8n, pas à la validation',
+  comClos?.reponseCanal === 'instagram', comClos?.reponseCanal);
+ok('la date d’envoi est posée, des deux côtés',
+  Boolean(comClos?.reponseEnvoyeeLe) && Boolean(comClos?.instagram?.envoyeLe));
+
+const fileApresOk = await appel('/support/service/instagram/a-envoyer', { cleService: CLE_SERVICE });
+ok('et il a quitté la file',
+  !(fileApresOk.json?.envois ?? []).some((e) => String(e.id) === String(idCom)),
+  `${fileApresOk.json?.envois?.length ?? 0} restant(s)`);
+
+const rejeu = await accuser([{ id: String(idCom), ok: true }]);
+ok('**un accusé REJOUÉ est ignoré** — il ne rouvre rien et ne recompte rien',
+  rejeu.json?.resultats?.[0]?.etat === 'ignore' && rejeu.json?.traites === 0,
+  `etat ${rejeu.json?.resultats?.[0]?.etat}, traites ${rejeu.json?.traites}`);
+const comApresRejeu = await relireDossier(idCom);
+ok('et le dossier n’a pas bougé d’un champ',
+  comApresRejeu?.statut === 'clos' &&
+    String(comApresRejeu?.reponseEnvoyeeLe) === String(comClos?.reponseEnvoyeeLe));
+
+/* ----- Les trois essais ----- */
+
+for (const essai of [1, 2]) {
+  const r = await accuser([
+    { id: String(idMsg), ok: false, erreur: 'Service temporairement indisponible' },
+  ]);
+  const d = await relireDossier(idMsg);
+  ok(`échec n°${essai} : le dossier RESTE en file`, d?.statut === 'a_envoyer_instagram', d?.statut);
+  ok(`échec n°${essai} : l’essai est compté`, d?.instagram?.essais === essai,
+    String(d?.instagram?.essais));
+  ok(`échec n°${essai} : l’erreur est gardée, en clair`,
+    /indisponible/.test(d?.instagram?.derniereErreur ?? ''), d?.instagram?.derniereErreur);
+  ok(`échec n°${essai} : l’état rendu le dit`,
+    r.json?.resultats?.[0]?.etat === 'a_envoyer_instagram', r.json?.resultats?.[0]?.etat);
+}
+
+const troisieme = await accuser([
+  { id: String(idMsg), ok: false, erreur: 'Service temporairement indisponible' },
+]);
+const msgEchec = await relireDossier(idMsg);
+ok('**au troisième échec, le dossier passe en « echec_envoi »** — la file ne tourne pas sans fin',
+  msgEchec?.statut === 'echec_envoi', msgEchec?.statut);
+ok('trois essais comptés, pas quatre', msgEchec?.instagram?.essais === 3,
+  String(msgEchec?.instagram?.essais));
+ok('l’état rendu le dit aussi', troisieme.json?.resultats?.[0]?.etat === 'echec_envoi',
+  troisieme.json?.resultats?.[0]?.etat);
+const fileApresEchec = await appel('/support/service/instagram/a-envoyer', {
+  cleService: CLE_SERVICE,
+});
+ok('et il a quitté la file',
+  !(fileApresEchec.json?.envois ?? []).some((e) => String(e.id) === String(idMsg)));
+
+const accuseMalForme = await accuser([{ id: String(idCom), ok: 'oui' }]);
+ok('un `ok` qui n’est pas un booléen -> 400', accuseMalForme.statut === 400,
+  `statut ${accuseMalForme.statut}`);
+const accuseVide = await accuser([]);
+ok('un lot vide -> 400', accuseVide.statut === 400, `statut ${accuseVide.statut}`);
+
+/* ================================================================== *
+ *  LA FENÊTRE DE 24 H NE SE RÉESSAIE PAS
+ * ================================================================== */
+
+section('Instagram — la fenêtre de 24 h');
+
+/** Dépose un message privé, le valide, et rend son identifiant. */
+async function dossierEnFile(suffixe, heuresEcoulees) {
+  const cle = midIG(suffixe);
+  const depot = await deposerIG({
+    type: 'message',
+    idMessage: cle,
+    idExpediteur: idIG(),
+    pseudo: PSEUDO_IG,
+    recuLe: new Date(Date.now() - heuresEcoulees * 3600 * 1000).toISOString(),
+    question: 'Bonjour, une question sur les tarifs des séances.',
+    brouillon: BROUILLON,
+  });
+  const id = depot.json?.dossier?._id;
+  await appel(`/admin/support/tickets/${id}/envoyer`, { methode: 'POST', token: jetonAdmin });
+  return { id, depot };
+}
+
+const tard = await dossierEnFile('T1a', 30);
+ok('un message reçu il y a 30 h est accepté au dépôt -> 201', tard.depot.statut === 201,
+  `statut ${tard.depot.statut}`);
+ok('et son « à répondre avant … » est déjà passé',
+  new Date(tard.depot.json?.dossier?.repondreAvant).getTime() < Date.now(),
+  String(tard.depot.json?.dossier?.repondreAvant));
+
+const koFenetre = await accuser([
+  {
+    id: String(tard.id),
+    ok: false,
+    fenetreDepassee: true,
+    erreur: 'This message is sent outside of allowed window',
+  },
+]);
+const dTard = await relireDossier(tard.id);
+ok('**le délai dépassé passe DIRECTEMENT en « echec_envoi »**, sans attendre trois essais',
+  dTard?.statut === 'echec_envoi', dTard?.statut);
+ok('un seul essai compté, et non trois', dTard?.instagram?.essais === 1,
+  String(dTard?.instagram?.essais));
+ok('le motif est lisible par un humain, pas un code Meta',
+  /délai de 24 h dépassé/.test(dTard?.instagram?.derniereErreur ?? ''),
+  dTard?.instagram?.derniereErreur);
+ok('l’état rendu le dit', koFenetre.json?.resultats?.[0]?.etat === 'echec_envoi',
+  koFenetre.json?.resultats?.[0]?.etat);
+
+/* Le repli : sans le drapeau, le texte de Meta suffit. */
+const tard2 = await dossierEnFile('T2b', 30);
+await accuser([
+  {
+    id: String(tard2.id),
+    ok: false,
+    erreur: 'Error 2534022: This message is sent outside of allowed window',
+  },
+]);
+ok('**sans le drapeau, le repli lit la signature de Meta dans le texte**',
+  (await relireDossier(tard2.id))?.statut === 'echec_envoi');
+
+/*
+ * LE CONTRE-TEST, ET IL COMPTE AUTANT QUE LES DEUX PRÉCÉDENTS.
+ *
+ * Une expression trop gourmande — qui chercherait « 24 h » dans un texte
+ * libre — classerait comme DÉFINITIVE une panne passagère qui mentionne la
+ * durée en passant. Le dossier serait abandonné au premier échec alors qu'un
+ * second essai l'aurait fait partir.
+ */
+const passager = await dossierEnFile('T3c', 1);
+await accuser([
+  {
+    id: String(passager.id),
+    ok: false,
+    erreur: 'Le service a mis plus de 24 h a repondre, reessayez',
+  },
+]);
+const dPassager = await relireDossier(passager.id);
+ok('**une panne qui mentionne « 24 h » n’est PAS classée comme délai dépassé**',
+  dPassager?.statut === 'a_envoyer_instagram', dPassager?.statut);
+ok('elle garde donc ses trois essais', dPassager?.instagram?.essais === 1,
+  String(dPassager?.instagram?.essais));
+
+/* ================================================================== *
+ *  UN ÉCHEC NE SE PERD PAS
+ * ================================================================== */
+
+section('Instagram — un échec reste visible dans le back-office');
+
+const fileEchec = await appel('/admin/support/tickets?statut=echec_envoi', { token: jetonAdmin });
+ok('le back-office sait filtrer sur « echec_envoi » -> 200', fileEchec.statut === 200,
+  `statut ${fileEchec.statut}`);
+const vuEchec = (fileEchec.json?.elements ?? []).find((t) => String(t._id) === String(idMsg));
+ok('**le dossier abandonné y figure** — il n’est pas perdu, quelqu’un peut le reprendre',
+  Boolean(vuEchec), `${fileEchec.json?.elements?.length ?? 0} dossier(s) en échec`);
+ok('avec le motif de l’échec sous les yeux',
+  /indisponible/.test(vuEchec?.instagram?.derniereErreur ?? ''),
+  vuEchec?.instagram?.derniereErreur);
+ok('et le texte qui n’a pas pu partir', vuEchec?.reponseExploitant === BROUILLON,
+  (vuEchec?.reponseExploitant ?? '').slice(0, 45));
+
+const fileEnAttente = await appel('/admin/support/tickets?statut=a_envoyer_instagram', {
+  token: jetonAdmin,
+});
+ok('« a_envoyer_instagram » est filtrable aussi -> 200', fileEnAttente.statut === 200,
+  `statut ${fileEnAttente.statut}`);
+ok('et le dossier en attente de repost y figure',
+  (fileEnAttente.json?.elements ?? []).some((t) => String(t._id) === String(passager.id)));
+
+const statutInvente = await appel('/admin/support/tickets?statut=a_envoyer_tiktok', {
+  token: jetonAdmin,
+});
+ok('**un statut inventé -> 400** — la liste reste fermée', statutInvente.statut === 400,
+  `statut ${statutInvente.statut}`);
+
+/* Remise en état : on délie la conversation et on vide la boîte de dépôt. */
+await bdd.collection('users').updateOne(
+  { pseudo: exploitant.pseudo },
+  { $unset: { 'telegram.conversation': 1 } }
+);
+for (const f of mailsTest()) {
+  try { unlinkSync(join(BOITE, f)); } catch { /* déjà parti */ }
+}
 
 /* ------------------------------ Fin ------------------------------ */
 

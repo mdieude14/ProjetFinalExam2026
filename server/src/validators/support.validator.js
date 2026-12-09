@@ -249,12 +249,38 @@ const referenceDossier = param('reference')
  * `texte` depuis Telegram et le back-office, `brouillon` depuis le courriel.
  * Une borne recopiée aurait fini par diverger de l'une des trois.
  */
+const BROUILLON_MIN = 10;
+const BROUILLON_MAX = 4000;
+const MESSAGE_BROUILLON = `Le brouillon doit contenir entre ${BROUILLON_MIN} et ${BROUILLON_MAX} caractères`;
+
 const texteBrouillon = (champ) =>
   champ
     .exists().withMessage('Le texte est requis').bail()
     .isString().trim()
-    .isLength({ min: 10, max: 4000 })
-    .withMessage('Le brouillon doit contenir entre 10 et 4000 caractères');
+    .isLength({ min: BROUILLON_MIN, max: BROUILLON_MAX })
+    .withMessage(MESSAGE_BROUILLON);
+
+/**
+ * LE MÊME TEXTE QUAND IL EST FACULTATIF — ET SANS LE MINIMUM, DÉLIBÉRÉMENT.
+ *
+ * Le minimum de dix signes garde la VALIDATION, pas le DÉPÔT. Il existe pour
+ * qu'un humain ne parte pas chez un utilisateur avec « ok » : il a donc sa
+ * place sur les routes où l'on valide un brouillon, et nulle part ailleurs.
+ *
+ * L'IMPOSER AU DÉPÔT COÛTERAIT LA DEMANDE ELLE-MÊME. Le dépôt Instagram arrive
+ * avec un brouillon d'agent qui n'est qu'une commodité : si le modèle rend
+ * trois mots, ou rien, refuser l'appel en 400 jetterait le commentaire de la
+ * personne avec le brouillon raté. Le dépôt ne borne donc que le HAUT — contre
+ * une charge démesurée — et laisse le service décider qu'un texte trop court
+ * vaut « pas de brouillon » : l'exploitant le rédigera depuis Telegram, ce qui
+ * est exactement le parcours d'escalade existant.
+ */
+const brouillonFacultatif = (champ) =>
+  champ
+    .optional({ values: 'falsy' })
+    .isString().trim()
+    .isLength({ max: BROUILLON_MAX })
+    .withMessage(`Le brouillon ne peut dépasser ${BROUILLON_MAX} caractères`);
 
 /*
  * LA CONSIGNE EST FACULTATIVE, et doit le rester : un premier brouillon
@@ -326,4 +352,210 @@ export const reglesCourrielService = [
     .withMessage('La question doit contenir entre 3 et 2000 caractères'),
 
   texteBrouillon(body('brouillon')),
+];
+
+/* ------------------------------------------------------------------ *
+ *  CANAL INSTAGRAM
+ * ------------------------------------------------------------------ */
+
+/*
+ * CE QUI DISTINGUE INSTAGRAM DU COURRIEL, DU POINT DE VUE DE LA VALIDATION.
+ *
+ * Le courriel n'a qu'une identité : l'adresse. Instagram en a DEUX FORMES, et
+ * elles ne se ressemblent pas. Un commentaire se répond en citant le
+ * COMMENTAIRE ; un message privé se répond en écrivant à la PERSONNE. L'une
+ * des deux est obligatoire, selon `type`, et jamais les deux — d'où les règles
+ * conditionnelles ci-dessous plutôt qu'un lot de champs tous facultatifs.
+ *
+ * TOUS FACULTATIFS AURAIT ÉTÉ LE PIÈGE : un dépôt sans aucun identifiant
+ * aurait été accepté, puis mis en file, puis refusé par Meta au moment de
+ * l'envoi — c'est-à-dire après que l'exploitant a rédigé et validé sa réponse.
+ * On refuse à l'entrée ce qui ne pourra pas partir à la sortie.
+ */
+
+/**
+ * LES IDENTIFIANTS META NE SE VALIDENT PAS TOUS DE LA MÊME FAÇON, et c'est la
+ * première chose à savoir ici.
+ *
+ * UN IDENTIFIANT DE COMMENTAIRE ET UN IGSID SONT NUMÉRIQUES — dix-sept ou
+ * dix-huit chiffres. On les refuse dès qu'ils portent autre chose.
+ *
+ * UN `mid` DE MESSAGE PRIVÉ NE L'EST PAS : c'est une chaîne encodée, longue,
+ * qui mêle lettres, chiffres et signes de l'alphabet base64. Lui appliquer la
+ * règle numérique aurait refusé tous les messages privés — et le canal aurait
+ * marché pour les commentaires seuls, ce qui est la panne la plus coûteuse à
+ * comprendre : à moitié silencieuse.
+ */
+const identifiantNumerique = (champ, nom) =>
+  champ
+    .customSanitizer((v) => String(v ?? '').trim())
+    .matches(/^\d{1,32}$/)
+    .withMessage(`${nom} doit être numérique`);
+
+const identifiantOpaque = (champ, nom) =>
+  champ
+    .isString().trim()
+    .matches(/^[A-Za-z0-9_=+/-]{6,200}$/)
+    .withMessage(`${nom} est invalide`);
+
+/**
+ * Dépôt d'une demande arrivée par INSTAGRAM. Appelé par n8n, clé de service.
+ *
+ * PAS DE `conversation` ICI, pour la même raison que le courriel : personne
+ * n'agit encore. L'assistant dépose, un humain validera plus tard.
+ */
+export const reglesInstagramService = [
+  /*
+   * `type` EST VALIDÉ EN PREMIER, ET CE N'EST PAS UN HASARD : les règles qui
+   * suivent se conditionnent à sa valeur. express-validator exécute les
+   * maillons dans l'ordre du tableau et réécrit la valeur assainie dans la
+   * requête ; `trim` doit donc avoir eu lieu avant que les `.if` ne la lisent,
+   * sinon un « commentaire » avec une espace ne déclencherait aucune branche
+   * et le dépôt passerait sans aucun identifiant.
+   */
+  body('type')
+    .exists().withMessage('Le type est requis').bail()
+    .isString().trim()
+    .isIn(['commentaire', 'message'])
+    .withMessage('Le type doit valoir « commentaire » ou « message »'),
+
+  identifiantNumerique(
+    body('idCommentaire')
+      .if(body('type').equals('commentaire'))
+      .exists().withMessage('L’identifiant du commentaire est requis').bail(),
+    'L’identifiant du commentaire'
+  ),
+
+  identifiantOpaque(
+    body('idMessage')
+      .if(body('type').equals('message'))
+      .exists().withMessage('L’identifiant du message est requis').bail(),
+    'L’identifiant du message'
+  ),
+
+  /*
+   * L'IGSID EST L'ADRESSE DE RÉPONSE D'UN MESSAGE PRIVÉ : sans lui, la réponse
+   * validée n'a nulle part où aller. Obligatoire pour un message, accepté mais
+   * facultatif pour un commentaire, où il n'est qu'une indication d'auteur.
+   */
+  identifiantNumerique(
+    body('idExpediteur')
+      .if(body('type').equals('message'))
+      .exists().withMessage('L’identifiant de l’expéditeur est requis').bail(),
+    'L’identifiant de l’expéditeur'
+  ),
+  identifiantNumerique(
+    body('idExpediteur').if(body('type').equals('commentaire')).optional({ values: 'falsy' }),
+    'L’identifiant de l’expéditeur'
+  ),
+
+  /*
+   * LA DATE DE RÉCEPTION EST OBLIGATOIRE POUR UN MESSAGE PRIVÉ, parce que Meta
+   * n'autorise la réponse que dans les vingt-quatre heures qui suivent. Sans
+   * elle, l'API ne peut ni afficher « à répondre avant … » dans l'annonce
+   * Telegram, ni comprendre un refus d'envoi. Facultative pour un commentaire :
+   * une réponse publique n'a pas cette fenêtre.
+   */
+  body('recuLe')
+    .if(body('type').equals('message'))
+    .exists().withMessage('La date de réception est requise').bail()
+    .isISO8601().withMessage('Date de réception invalide')
+    .toDate(),
+  body('recuLe')
+    .if(body('type').equals('commentaire'))
+    .optional({ values: 'falsy' })
+    .isISO8601().withMessage('Date de réception invalide')
+    .toDate(),
+
+  /*
+   * LE PSEUDO EST CE QUE L'EXPLOITANT VERRA DANS TELEGRAM, à la place d'une
+   * adresse mail. Instagram le compose de lettres, chiffres, points et tirets
+   * bas, trente signes au plus. L'arobase est retirée plutôt que refusée : les
+   * deux formes circulent, et un dépôt n'a pas à échouer sur une convention
+   * d'écriture.
+   */
+  body('pseudo')
+    .optional({ values: 'falsy' })
+    .customSanitizer((v) => String(v ?? '').trim().replace(/^@+/, ''))
+    .matches(/^[A-Za-z0-9._]{1,30}$/)
+    .withMessage('Pseudo Instagram invalide'),
+
+  /*
+   * LE LIEN DE LA PUBLICATION EST UN CONFORT DE RELECTURE, jamais une donnée
+   * dont dépend l'envoi. On exige quand même https : un lien en http dans un
+   * message Telegram serait un lien qu'on invite l'exploitant à suivre.
+   */
+  body('lienPublication')
+    .optional({ values: 'falsy' })
+    .isString().trim()
+    .isLength({ max: 300 })
+    .isURL({ protocols: ['https'], require_protocol: true })
+    .withMessage('Lien de publication invalide'),
+
+  body('question')
+    .exists().withMessage('La question est requise').bail()
+    .isString().trim()
+    .isLength({ min: 3, max: 2000 })
+    .withMessage('La question doit contenir entre 3 et 2000 caractères'),
+
+  body('motifEscalade').optional({ values: 'falsy' }).isString().trim().isLength({ max: 300 }),
+
+  brouillonFacultatif(body('brouillon')),
+];
+
+/**
+ * La file des réponses à poster. Vingt au plus, comme le demande le plan : au
+ * delà, c'est une boucle de n8n qui tourne, pas un usage normal.
+ */
+export const reglesInstagramAEnvoyer = [
+  query('limite').optional().isInt({ min: 1, max: 20 }).toInt(),
+];
+
+/**
+ * Les accusés d'envoi renvoyés par n8n.
+ *
+ * LE LOT EST BORNÉ À VINGT, exactement la limite de la file ci-dessus : un
+ * accusé ne peut pas porter sur plus de dossiers qu'un passage n'en distribue.
+ *
+ * `ok` EXIGE UN VRAI BOOLÉEN, pas une valeur qui y ressemble. Un `"false"`
+ * texte, ou un `0`, serait lu comme vrai par un `if` ordinaire et clorait un
+ * dossier dont la réponse n'est jamais partie — la panne exacte que le champ
+ * `reponseCanal` du modèle existe pour empêcher.
+ */
+export const reglesInstagramEnvoyes = [
+  body('envois')
+    .exists().withMessage('La liste des envois est requise').bail()
+    .isArray({ min: 1, max: 20 })
+    .withMessage('Entre 1 et 20 accusés'),
+
+  body('envois.*.id').isMongoId().withMessage('Identifiant de ticket invalide'),
+
+  body('envois.*.ok')
+    .exists().withMessage('L’issue de l’envoi est requise').bail()
+    .isBoolean({ strict: true })
+    .withMessage('L’issue de l’envoi doit être un booléen')
+    .toBoolean(),
+
+  body('envois.*.erreur')
+    .optional({ values: 'falsy' })
+    .isString().trim()
+    .isLength({ max: 300 }),
+
+  /*
+   * LE DRAPEAU DE LA FENÊTRE DE VINGT-QUATRE HEURES, ET POURQUOI IL EST EXPLICITE.
+   *
+   * Un délai dépassé ne se réessaie pas : trois tentatives de plus échoueront
+   * de la même façon, et le dossier n'en sortira pas plus clos. Il faut donc le
+   * distinguer d'une panne passagère.
+   *
+   * LE DEVINER DANS LE TEXTE DE L'ERREUR SERAIT FRAGILE : la formulation de
+   * Meta peut changer, et elle est traduite. n8n, qui lit le code d'erreur,
+   * peut le dire sans ambiguïté. Le service garde une lecture du texte en
+   * dernier recours, mais ce drapeau est le chemin sûr.
+   */
+  body('envois.*.fenetreDepassee')
+    .optional()
+    .isBoolean({ strict: true })
+    .withMessage('Le drapeau de fenêtre dépassée doit être un booléen')
+    .toBoolean(),
 ];

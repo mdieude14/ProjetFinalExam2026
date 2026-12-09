@@ -14,6 +14,7 @@
     "verifier:deploiement": "node scripts/verifier-deploiement.mjs",
     "migrer:atlas": "node scripts/migrer-vers-atlas.mjs",
     "verifier:atlas": "node scripts/verifier-atlas.mjs",
+    "verifier:index-support": "node scripts/verifier-index-support.mjs",
     "nettoyer:residus": "node scripts/nettoyer-residus.mjs",
     "verifier:n8n": "node scripts/verifier-n8n.mjs",
     "preparer:production": "node scripts/preparer-production.mjs",

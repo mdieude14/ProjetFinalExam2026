@@ -1,4 +1,4 @@
-import Ticket, { referenceDe, PARCOURS } from '../models/Ticket.js';
+import Ticket, { referenceDe, PARCOURS, FENETRE_INSTAGRAM_H } from '../models/Ticket.js';
 import User from '../models/User.js';
 import { ApiError } from '../utils/ApiError.js';
 import { envoyerMail } from './mail.service.js';
@@ -320,6 +320,297 @@ export async function enregistrerCourriel({ expediteur, sujet, question, brouill
     }
     throw erreur;
   }
+}
+
+/* ================================================================== *
+ *  CANAL INSTAGRAM
+ * ================================================================== */
+
+/**
+ * TROIS TENTATIVES, PUIS ON ARRÊTE ET ON LE DIT.
+ *
+ * Sans plafond, un dossier qu'Instagram refuse pour une raison durable —
+ * commentaire supprimé, compte fermé — resterait dans la file et serait
+ * représenté à chaque passage de n8n, indéfiniment. La file ne se viderait
+ * jamais et la panne n'apparaîtrait nulle part.
+ */
+export const MAX_ESSAIS_INSTAGRAM = 3;
+
+/**
+ * LA FENÊTRE DE VINGT-QUATRE HEURES, LUE DANS LE TEXTE — EN DERNIER RECOURS.
+ *
+ * n8n connaît le code d'erreur de Meta et le dit par le drapeau
+ * `fenetreDepassee` : c'est le chemin sûr, et il a la priorité. Cette
+ * expression ne sert qu'au cas où l'accusé arrive sans le drapeau — un
+ * workflow plus ancien, un appel à la main. Elle ne cherche que les deux
+ * signatures stables de Meta, le code numérique et la formule anglaise ;
+ * reconnaître « 24 h » dans un texte libre aurait classé comme définitives
+ * des pannes passagères qui mentionnent la durée en passant.
+ */
+const MOTIF_FENETRE_META = /2534022|outside[^.]{0,30}window/i;
+
+/** Ce que l'exploitant lira dans le back-office quand le délai est passé. */
+const MOTIF_FENETRE_LISIBLE =
+  `délai de ${FENETRE_INSTAGRAM_H} h dépassé : Meta refuse une réponse ` +
+  'passé ce délai, aucune nouvelle tentative ne changera rien';
+
+/**
+ * EN DESSOUS DE DIX SIGNES, UN BROUILLON N'EN EST PAS UN.
+ *
+ * C'est le même seuil que celui du validateur sur les routes de validation, et
+ * il est ici pour la raison inverse : le dépôt ne refuse pas l'appel, il
+ * ignore le texte. Un agent qui rend « ok » ne doit pas laisser dans le
+ * dossier un brouillon que l'exploitant pourrait valider tel quel — `envoyer`
+ * ne contrôle que la présence du texte, pas sa longueur.
+ */
+const BROUILLON_MIN_UTILE = 10;
+
+/**
+ * Dépôt d'une demande arrivée par INSTAGRAM. Appelé par n8n, clé de service.
+ *
+ * MÊME IDIOME QUE `enregistrerCourriel`, et ce n'est pas une coïncidence :
+ * lecture d'abord pour le cas ordinaire, index unique pour trancher les
+ * passages qui se croisent, et relecture sur le code 11000. Les commentaires
+ * de cette fonction-là valent mot pour mot ici.
+ *
+ * UNE SEULE DIFFÉRENCE DE FOND : LE BROUILLON EST FACULTATIF. Le courriel
+ * arrive toujours avec un brouillon d'agent — c'est l'assistant qui lit la
+ * boîte. Un commentaire Instagram peut arriver sans, et le refuser perdrait la
+ * demande de la personne pour un brouillon manquant. Sans brouillon, le
+ * dossier s'escalade quand même et l'exploitant le rédigera depuis Telegram.
+ */
+export async function enregistrerInstagram({
+  type,
+  idCommentaire,
+  idMessage,
+  idExpediteur,
+  pseudo,
+  lienPublication,
+  recuLe,
+  question,
+  motifEscalade,
+  brouillon,
+}) {
+  /*
+   * LA CLÉ D'IDEMPOTENCE EST CALCULÉE ICI, PAS REÇUE DE L'APPELANT.
+   *
+   * n8n envoie l'identifiant du commentaire ou celui du message ; c'est le
+   * serveur qui décide lequel fait la clé. L'inverse aurait laissé à l'appelant
+   * le soin de choisir sa propre garantie d'unicité — et un workflow qui se
+   * tromperait de champ rattacherait silencieusement deux demandes au même
+   * dossier, ou en créerait deux pour la même.
+   */
+  const cleSource = String((type === 'commentaire' ? idCommentaire : idMessage) ?? '').trim();
+  if (!cleSource) {
+    throw ApiError.badRequest('Le dépôt Instagram doit porter un identifiant de source');
+  }
+
+  const dejaVu = await Ticket.findOne({ 'instagram.cleSource': cleSource });
+  if (dejaVu) return { ticket: dejaVu, nouveau: false };
+
+  const maintenant = new Date();
+  const texte = String(brouillon ?? '').trim();
+  const brouillonRetenu = texte.length >= BROUILLON_MIN_UTILE ? texte.slice(0, 4000) : '';
+
+  const motifParDefaut =
+    type === 'commentaire'
+      ? 'commentaire reçu sur Instagram'
+      : 'message privé reçu sur Instagram';
+
+  try {
+    const ticket = await Ticket.create({
+      canal: 'instagram',
+      instagram: {
+        type,
+        cleSource,
+        /*
+         * CHAQUE FORME NE GARDE QUE SON IDENTIFIANT DE RÉPONSE. Un `mid` rangé
+         * dans `idCommentaire` ferait croire à la file qu'il y a un commentaire
+         * à citer, et l'envoi partirait au mauvais endroit.
+         */
+        idCommentaire: type === 'commentaire' ? idCommentaire : undefined,
+        idExpediteur: idExpediteur || undefined,
+        pseudo: pseudo || undefined,
+        lienPublication: lienPublication || undefined,
+        recuLe: recuLe || undefined,
+      },
+      question,
+      ecritParAgent: true,
+      statut: 'escalade',
+      motifEscalade: String(motifEscalade ?? '').trim() || motifParDefaut,
+      escaladeLe: maintenant,
+      ...(brouillonRetenu
+        ? {
+            brouillonReponse: brouillonRetenu,
+            brouillonLe: maintenant,
+            brouillonParAgent: true,
+            brouillonOrigine: 'agent',
+          }
+        : {}),
+      notifieExploitant: false,
+    });
+
+    return { ticket, nouveau: true };
+  } catch (erreur) {
+    if (erreur?.code === 11000) {
+      const concurrent = await Ticket.findOne({ 'instagram.cleSource': cleSource });
+      if (concurrent) return { ticket: concurrent, nouveau: false };
+    }
+    throw erreur;
+  }
+}
+
+/**
+ * La file des réponses validées qui restent à poster sur Instagram.
+ *
+ * LE PLUS ANCIEN D'ABORD, contrairement à la file de l'exploitant : celle-ci
+ * EST une file d'attente, et une réponse qui attend n'a aucune raison de
+ * passer après une plus récente. Pour un message privé, l'attente consomme en
+ * plus la fenêtre de vingt-quatre heures.
+ *
+ * ON NE REND QUE L'IDENTIFIANT DE RÉPONSE DE LA FORME CONCERNÉE, jamais les
+ * deux. n8n n'a donc aucun choix à faire — et ne peut pas se tromper. La clé
+ * de source n'est pas rendue non plus : elle sert à ne pas créer deux fois le
+ * dossier, pas à envoyer, et ce qui ne sert pas à l'appelant ne lui est pas
+ * donné.
+ */
+export async function instagramAEnvoyer({ limite = 20 } = {}) {
+  const tickets = await Ticket.find({ statut: 'a_envoyer_instagram' })
+    .sort({ createdAt: 1 })
+    .limit(limite);
+
+  return tickets.map((t) => ({
+    id: String(t._id),
+    reference: referenceDe(t._id),
+    type: t.instagram?.type,
+    ...(t.instagram?.type === 'commentaire'
+      ? { idCommentaire: t.instagram?.idCommentaire }
+      : { idExpediteur: t.instagram?.idExpediteur }),
+    texte: t.reponseExploitant,
+    essais: t.instagram?.essais ?? 0,
+    recuLe: t.instagram?.recuLe,
+  }));
+}
+
+/**
+ * Les accusés d'envoi renvoyés par n8n.
+ *
+ * TOUTE ÉCRITURE EST CONDITIONNÉE AU STATUT `a_envoyer_instagram`, et c'est la
+ * protection centrale de cette fonction. Un accusé rejoué — n8n qui réessaie
+ * après un temps mort du réseau — retrouve un dossier déjà clos, ne le modifie
+ * pas, et repart avec « ignoré ». Sans ce filtre, un accusé en retard pourrait
+ * rouvrir un dossier clos ou recompter un essai sur un envoi réussi.
+ */
+export async function marquerInstagramEnvoyes(envois) {
+  const maintenant = new Date();
+  const resultats = [];
+
+  for (const envoi of envois) {
+    const { id, ok, erreur, fenetreDepassee } = envoi;
+    const texteErreur = String(erreur ?? '').trim().slice(0, 300);
+
+    /* ----- L'ENVOI A RÉUSSI ----- */
+    if (ok === true) {
+      /*
+       * C'EST ICI, ET SEULEMENT ICI, QUE `reponseCanal` EST POSÉ. Le champ
+       * existe pour ne pas annoncer un envoi qui n'a pas eu lieu : le poser à
+       * la validation aurait dit « parti sur Instagram » alors que la réponse
+       * n'était qu'en file. Il n'est écrit qu'une fois n8n revenu le confirmer.
+       */
+      const maj = await Ticket.findOneAndUpdate(
+        { _id: id, statut: 'a_envoyer_instagram' },
+        {
+          $set: {
+            statut: 'clos',
+            reponseEnvoyeeLe: maintenant,
+            reponseCanal: 'instagram',
+            'instagram.envoyeLe': maintenant,
+          },
+          $unset: { 'instagram.derniereErreur': 1 },
+        },
+        { new: true, runValidators: true }
+      );
+
+      resultats.push({ id, reference: referenceDe(id), etat: maj ? 'clos' : 'ignore' });
+      continue;
+    }
+
+    /* ----- LE DÉLAI DE RÉPONSE EST PASSÉ ----- */
+    /*
+     * PAS DE NOUVELLE TENTATIVE, ET LE PASSAGE EST DIRECT. Meta n'autorise la
+     * réponse à un message privé que dans les vingt-quatre heures. Passé ce
+     * délai, deux essais de plus échoueraient de la même façon : les compter
+     * ne ferait que retarder de deux passages un échec déjà certain, et la
+     * fenêtre, elle, ne se rouvrira pas.
+     */
+    const horsFenetre = fenetreDepassee === true || MOTIF_FENETRE_META.test(texteErreur);
+    if (horsFenetre) {
+      const maj = await Ticket.findOneAndUpdate(
+        { _id: id, statut: 'a_envoyer_instagram' },
+        {
+          $set: { statut: 'echec_envoi', 'instagram.derniereErreur': MOTIF_FENETRE_LISIBLE },
+          $inc: { 'instagram.essais': 1 },
+        },
+        { new: true, runValidators: true }
+      );
+
+      if (maj) {
+        console.error(
+          `[support] instagram : dossier ${referenceDe(id)} abandonne, ${MOTIF_FENETRE_LISIBLE}`
+        );
+      }
+      resultats.push({ id, reference: referenceDe(id), etat: maj ? 'echec_envoi' : 'ignore' });
+      continue;
+    }
+
+    /* ----- L'ENVOI A ÉCHOUÉ, PEUT-ÊTRE PASSAGÈREMENT ----- */
+    /*
+     * UNE SEULE ÉCRITURE, PAR UN PIPELINE D'AGRÉGATION, et c'est nécessaire.
+     * Le statut dépend du compteur APRÈS incrément : en deux écritures — lire
+     * le compteur, puis décider — deux accusés simultanés liraient la même
+     * valeur et le troisième échec passerait inaperçu. Le second `$set` voit
+     * le résultat du premier, donc la valeur incrémentée.
+     */
+    const maj = await Ticket.findOneAndUpdate(
+      { _id: id, statut: 'a_envoyer_instagram' },
+      [
+        {
+          $set: {
+            'instagram.essais': { $add: [{ $ifNull: ['$instagram.essais', 0] }, 1] },
+            'instagram.derniereErreur': texteErreur || 'envoi refuse par Instagram',
+          },
+        },
+        {
+          $set: {
+            statut: {
+              $cond: [
+                { $gte: ['$instagram.essais', MAX_ESSAIS_INSTAGRAM] },
+                'echec_envoi',
+                'a_envoyer_instagram',
+              ],
+            },
+          },
+        },
+      ],
+      { new: true }
+    );
+
+    if (maj?.statut === 'echec_envoi') {
+      console.error(
+        `[support] instagram : dossier ${referenceDe(id)} abandonne apres ` +
+          `${MAX_ESSAIS_INSTAGRAM} tentatives`
+      );
+    }
+
+    resultats.push({
+      id,
+      reference: referenceDe(id),
+      etat: maj ? maj.statut : 'ignore',
+      essais: maj?.instagram?.essais ?? 0,
+    });
+  }
+
+  return { traites: resultats.filter((r) => r.etat !== 'ignore').length, resultats };
 }
 
 /**
@@ -788,6 +1079,59 @@ export async function enregistrerBrouillon(
 }
 
 /**
+ * Validation d'un dossier INSTAGRAM : la réponse entre en file, elle ne part pas.
+ *
+ * LE SERVEUR NE DÉTIENT AUCUN JETON META, et c'est la raison de tout ce qui
+ * suit. Le jeton reste dans n8n ; le serveur ne peut donc pas poster lui-même.
+ * Valider, ici, veut dire « cette réponse est bonne, qu'on la poste », pas
+ * « elle est partie ».
+ *
+ * TROIS CHAMPS NE SONT DÉLIBÉRÉMENT PAS ÉCRITS :
+ *
+ * `reponseEnvoyeeLe` reste vide, parce que rien n'est parti. C'est lui que le
+ * widget et `marquerVueParAuteur` lisent pour dire à la personne qu'une réponse
+ * lui a été adressée — le poser maintenant mentirait à l'auteur et clorait le
+ * dossier aux yeux de tout le reste du code.
+ *
+ * `reponseCanal` reste vide pour la même raison, et c'est exactement la
+ * fonction de ce champ : ne pas annoncer un envoi qui n'a pas eu lieu. Il sera
+ * écrit par `marquerInstagramEnvoyes`, quand n8n confirmera.
+ *
+ * Le statut ne passe pas à `clos` mais à `a_envoyer_instagram` : le dossier
+ * n'est pas terminé, il attend un geste qui n'appartient pas à ce serveur.
+ *
+ * LE VERROU PORTE SUR LE STATUT, PAS SUR `reponseEnvoyeeLe`. Le chemin courriel
+ * se verrouille sur « aucune réponse encore partie », ce qui est juste chez
+ * lui : l'envoi suit immédiatement. Ici rien ne part, donc ce champ resterait
+ * nul et deux validations simultanées passeraient toutes les deux — la seconde
+ * écrasant le texte de la première et faisant poster un message que personne
+ * n'a validé en dernier. Le statut, lui, change dès la première écriture : il
+ * est le seul témoin fiable qu'une validation a déjà eu lieu.
+ */
+async function mettreEnFileInstagram(ticket, administrateur) {
+  const texte = (ticket.brouillonReponse ?? '').trim();
+  if (!texte) throw ApiError.badRequest('Aucun brouillon à envoyer pour ce dossier');
+
+  const maintenant = new Date();
+  const verrouille = await Ticket.findOneAndUpdate(
+    { _id: ticket._id, statut: 'escalade' },
+    {
+      $set: {
+        reponseExploitant: texte,
+        statut: 'a_envoyer_instagram',
+        traitePar: administrateur._id,
+        traiteLe: maintenant,
+      },
+    },
+    { new: true, runValidators: true }
+  );
+
+  if (!verrouille) throw ApiError.conflict('Une réponse a déjà été envoyée pour ce dossier');
+
+  return { ticket: verrouille.versionExploitant(), canal: 'instagram' };
+}
+
+/**
  * Valide le brouillon et l'envoie à la personne.
  *
  * L'ÉCRITURE EST ATOMIQUE, et le filtre exige qu'aucune réponse ne soit déjà
@@ -797,8 +1141,16 @@ export async function enregistrerBrouillon(
  * L'ENVOI A LIEU APRÈS le verrouillage du dossier, jamais avant : si le
  * courriel échoue, le dossier est rouvert par le même chemin, et rien n'a été
  * annoncé à tort.
+ *
+ * INSTAGRAM BIFURQUE AVANT TOUT LE RESTE, et le branchement est ici plutôt que
+ * dans les contrôleurs pour une raison précise : DEUX points d'entrée valident
+ * un brouillon — Telegram et le back-office. Un test dans chaque contrôleur se
+ * serait dédoublé, et le jour où l'un des deux aurait été oublié, une réponse
+ * Instagram serait partie par courriel à une adresse qui n'existe pas.
  */
 export async function envoyerReponse(ticket, administrateur) {
+  if (ticket.canal === 'instagram') return mettreEnFileInstagram(ticket, administrateur);
+
   const texte = (ticket.brouillonReponse ?? '').trim();
   if (!texte) throw ApiError.badRequest('Aucun brouillon à envoyer pour ce dossier');
 

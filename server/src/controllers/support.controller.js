@@ -357,6 +357,65 @@ export const courrielService = asyncHandler(async (req, res) => {
   });
 });
 
+/**
+ * POST /api/support/service/instagram
+ *
+ * n8n a relevé un commentaire ou un message privé sur @coachconnect_officiel,
+ * éventuellement rédigé un brouillon, et dépose le tout.
+ *
+ * MÊME CONTRAT QUE LA ROUTE COURRIEL CI-DESSUS, codes de réponse compris : 201
+ * à la création, 200 quand le même identifiant a déjà été déposé. Un workflow
+ * qui rejoue un lot — relance après panne, reprise d'un historique — n'a pas à
+ * distinguer les deux cas pour continuer.
+ *
+ * LE DOSSIER ENTRE DIRECTEMENT DANS LA FILE D'ANNONCE TELEGRAM existante :
+ * `statut: 'escalade'` et `notifieExploitant: false` suffisent, puisque c'est
+ * sur ce couple que `ccReleveTelegr01` relève. Aucune file parallèle n'a été
+ * ajoutée — un second mécanisme d'annonce aurait pu diverger du premier.
+ */
+export const instagramService = asyncHandler(async (req, res) => {
+  const { ticket, nouveau } = await support.enregistrerInstagram(req.body);
+
+  return res.status(nouveau ? 201 : 200).json({
+    succes: true,
+    message: nouveau
+      ? 'Demande enregistrée, brouillon en attente de validation'
+      : 'Ce message Instagram a déjà été enregistré',
+    nouveau,
+    dossier: ticket.versionExploitant(),
+  });
+});
+
+/**
+ * GET /api/support/service/instagram/a-envoyer
+ *
+ * Les réponses validées que n8n doit poster. C'est le pendant exact de
+ * `/service/a-notifier` : une file que le serveur expose et qu'un workflow
+ * vide, parce que le geste final ne lui appartient pas.
+ */
+export const instagramAEnvoyerService = asyncHandler(async (req, res) => {
+  const envois = await support.instagramAEnvoyer({ limite: req.query.limite ?? 20 });
+
+  return res.json({ succes: true, nombre: envois.length, envois });
+});
+
+/**
+ * POST /api/support/service/instagram/envoyes
+ *
+ * n8n rend compte de ce qu'il a posté, dossier par dossier.
+ *
+ * 200 MÊME QUAND UN ENVOI A ÉCHOUÉ, et ce n'est pas une indulgence : l'appel
+ * HTTP, lui, a réussi — il a bien transmis l'information. Répondre 500 parce
+ * qu'Instagram a refusé un message ferait réessayer l'ACCUSÉ au lieu de
+ * l'ENVOI, et les essais déjà comptés le seraient deux fois. L'issue de chaque
+ * dossier est dans le corps de la réponse, pas dans le code HTTP.
+ */
+export const instagramEnvoyesService = asyncHandler(async (req, res) => {
+  const { traites, resultats } = await support.marquerInstagramEnvoyes(req.body.envois);
+
+  return res.json({ succes: true, traites, resultats });
+});
+
 /* ================================================================== *
  *  RÉPONDRE À LA PERSONNE — depuis Telegram ou depuis le back-office
  * ================================================================== */
