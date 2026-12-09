@@ -20971,14 +20971,60 @@ sans accord.
       `MANQUANT`, a refusé d'écrire sans le drapeau, puis l'a recréé et
       reconfirmé. Onze index déclarés, onze présents en local.
 
+### LA MESURE SUR ATLAS, ET CE QU'ELLE A DÉMENTI DE MA PROPRE ALERTE
+
+*Ajouté le 9 décembre, après accord, en lecture seule d'abord.*
+
+L'outil a été lancé contre la production. Deux résultats, et le premier corrige
+l'inquiétude écrite dans la sous-section précédente.
+
+- [x] **`messageCourriel_1` UNIQUE EST BIEN PRÉSENT SUR ATLAS.** La garantie du
+      canal courriel est donc intacte, et l'alerte que j'avais formulée ne
+      s'applique pas à lui. Neuf des onze index déclarés étaient en place.
+      L'inquiétude était légitime — `syncIndexes()` ne tourne pas en production —
+      mais le fait la démentait, et c'est le fait qui compte.
+- [x] **LES DEUX INDEX INSTAGRAM MANQUAIENT**, comme attendu : le code n'est pas
+      déployé et rien ne les aurait créés.
+
+Avant d'écrire, l'état de la collection a été mesuré : **90 dossiers, et ZÉRO
+correspondant à l'un ou l'autre filtre partiel.** Les deux index se
+construisaient donc sur un ensemble vide — instantané, aucun risque de blocage
+en lecture, et aucun échec possible pour doublon.
+
+**LES CRÉER AVANT LE DÉPLOIEMENT DU CODE EST LE BON ORDRE**, et pas une
+commodité : la garantie d'unicité existe ainsi avant la première écriture. Dans
+l'ordre inverse, il aurait existé une fenêtre — entre le déploiement et la
+création de l'index — pendant laquelle l'idempotence du dépôt Instagram
+n'aurait tenu qu'à la lecture préalable du service.
+
+- [x] `instagram.cleSource_1` créé : `unique = true`, filtre partiel
+      `{ 'instagram.cleSource': { $exists: true } }`.
+- [x] `file_envoi_instagram` créé : filtre partiel `{ statut: 'a_envoyer_instagram' }`,
+      et son nom explicite le distingue bien de la file d'escalade, qui porte le
+      même motif de clés.
+- [x] **Contrôle après coup : 90 dossiers avant, 90 après.** Aucune donnée
+      touchée — une création d'index n'écrit pas dans les documents.
+
+### ÉCRIRE SUR LA PRODUCTION DEMANDE DEUX DRAPEAUX, PAS UN
+
+Le garde-fou a été ajouté à l'outil avant de l'approcher d'Atlas, et éprouvé :
+`--cible --creer` sans `--production` **refuse, et refuse AVANT de se
+connecter** — aucune ligne `Base :` n'est imprimée, preuve qu'aucune connexion
+n'a eu lieu.
+
+`--creer` seul suffit sur la base de développement, où se tromper ne coûte rien.
+Sur une base hébergée il faut aussi `--production`, pour deux raisons : la
+construction d'un index unique sur une grosse collection peut bloquer les
+lectures, et une faute de frappe ne doit pas pouvoir atteindre la production.
+
+
 
 ### CE QUI RESTE
 
-- [ ] **LES INDEX SUR ATLAS, AVANT TOUT LE RESTE.** Lancer
-      `npm run verifier:index-support` contre la production, en lecture seule,
-      et lire ce qu'il dit des deux index Instagram **et de celui du canal
-      courriel**. S'ils manquent, `-- --creer`. Sans l'index unique, le dépôt
-      Instagram reste idempotent en pratique mais plus par construction.
+- [x] **LES INDEX SUR ATLAS — FAIT LE 9 DÉCEMBRE, APRÈS ACCORD.** Les deux
+      index Instagram sont créés en production, et `messageCourriel_1` y était
+      déjà. La garantie d'unicité existe donc AVANT que le code ne soit
+      déployé, ce qui est le bon ordre. Voir « La mesure sur Atlas » ci-dessus.
 - [ ] **Le workflow n8n** : adapter l'affichage de `ccReleveTelegr01`, et créer
       le flux qui vide la file `a-envoyer` et renvoie les accusés. Côté n8n
       uniquement — le serveur n'attend rien d'autre.
