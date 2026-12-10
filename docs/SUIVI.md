@@ -21218,11 +21218,73 @@ un contrôle de campagne qui refuse tout motif d'adresse IPv4 dans les fichiers
 suivis. **En attente de décision** — rien n'a été modifié.
 
 **2. L'IDENTIFIANT DE COMPTE STRIPE EST IMPRIMÉ AU DÉMARRAGE.** La ligne
-`[PAIEMENTS] Stripe connecte (compte acct_...)` le dépose dans le journal du
+`[PAIEMENTS] Stripe connecte (compte acct_…)` le dépose dans le journal du
 conteneur à chaque démarrage. Ce n'est pas une clé et il ne permet rien à lui
 seul, mais c'est un identifiant de compte dans un journal, et la règle du projet
-veut qu'on n'affiche pas ce qui identifie. Le correctif est d'un caractère :
-n'en garder que les quatre derniers signes. **Signalé, non corrigé.**
+veut qu'on n'affiche pas ce qui identifie — un journal se copie et se colle dans
+un rapport bien plus facilement qu'une variable d'environnement.
+**CORRIGÉ LE MÊME JOUR**, et le détail qui compte est l'endroit : voir la
+sous-section suivante.
+
+### MASQUER AU POINT D'AFFICHAGE RÉPARE UNE LIGNE ; MASQUER À LA SOURCE FERME LA FUITE
+
+Le réflexe était de corriger `server.js`, puisque c'est là que la ligne
+s'imprime. Cela aurait réparé **la seule ligne connue**. L'identifiant complet
+aurait continué de sortir de `verifierStripe`, disponible pour la prochaine
+ligne de journal, le prochain message d'erreur, la prochaine réponse d'API —
+écrits par quelqu'un d'autre, ailleurs, dans six mois.
+
+Le masquage est donc fait dans la fonction qui **produit** la valeur :
+
+```js
+export function masquerIdentifiant(identifiant) {
+  const texte = String(identifiant ?? '');
+  return texte.length <= 4 ? '…' : `…${texte.slice(-4)}`;
+}
+```
+
+et le champ rendu est **nommé masqué** (`compteMasque`), ce qui fait aussi
+partie de la protection : un relecteur ne peut pas croire qu'il tient
+l'identifiant entier et le recopier. L'identifiant complet reste disponible à
+l'intérieur de `verifierStripe`, où il sert encore à distinguer un compte de
+test. Un seul lecteur existait, ce qui a été vérifié avant de renommer.
+
+**LE PRÉFIXE `acct_` N'EST PAS CONSERVÉ.** Il est commun à tout compte Stripe :
+le garder n'apprend rien à qui lit, mais donne au relecteur l'impression d'un
+masquage plus large qu'il n'est. Un masquage qui se surestime est pire qu'un
+masquage absent, parce qu'on cesse de le vérifier.
+
+### LE TEST QUI COMPTE N'EST PAS CELUI QUI LIT LE SOURCE
+
+Dix vérifications ont été ajoutées à `test:controles`, mais huit d'entre elles
+cherchent un motif dans le texte — et un motif qui voit `slice(-4)` ne dit pas
+ce que la fonction rend. Les deux qui prouvent vraiment quelque chose exercent
+le code :
+
+- `masquerIdentifiant` est appelée sur un identifiant **fabriqué** — une suite
+  de tests est lue, versionnée et publiée ; elle n'a pas à transporter la
+  valeur qu'elle protège — et l'assertion vérifie que l'entrée complète
+  **n'apparaît pas** dans ce qui sort ;
+- `verifierStripe` est appelée pour de vrai, avec `accounts.retrieve`
+  **simulé** le temps de l'appel puis remis en place. C'est la seule porte vers
+  le réseau dans cette fonction : la couper garantit qu'aucune requête ne sort,
+  ce que la règle du projet exige pour Stripe. Un compteur d'appels simulés
+  vaut assertion : s'il reste à zéro, un appel réel a eu lieu.
+
+> **MÉCANISME.** Un nom de champ mal orthographié d'un seul côté aurait imprimé
+> `compte undefined` au démarrage, et aucune lecture de source ne l'aurait vu.
+> La mise en défaut volontaire l'a confirmé : en remettant `compte: compte.id`,
+> cinq vérifications tombent, dont celle qui rend la ligne de journal réelle —
+> `[PAIEMENTS] Stripe connecte (compte undefined)`. Fichier restauré, empreinte
+> SHA-256 identique au bit.
+
+Reste une observation, **non corrigée et hors du sujet de ce commit** : dans la
+même fonction, `test: !compte.charges_enabled || compte.id.startsWith('acct_')`
+est toujours vrai, puisque tout identifiant de compte Stripe commence par
+`acct_`. Le commentaire voisin annonce que « `livemode` à false garantit qu'on
+est bien en environnement de test » — or `livemode` n'est jamais lu. La garantie
+est donc vide. À traiter séparément, parce que la corriger changerait un
+verdict, pas seulement un affichage.
 
 ### CE QUI RESTE APRÈS LE DÉPLOIEMENT
 
@@ -21236,6 +21298,7 @@ n'en garder que les quatre derniers signes. **Signalé, non corrigé.**
       publiée « In production », seule correction durable.
 - [ ] **L'adresse du serveur dans le dépôt public** : décision à prendre, voir
       ci-dessus. Ni le mécanisme ni la réécriture d'historique n'ont été engagés.
-- [ ] **L'identifiant Stripe au démarrage** : correctif d'une ligne, non engagé.
+- [x] **L'identifiant Stripe au démarrage — FAIT LE 10 DÉCEMBRE.** Masqué à la
+      source, pas au point d'affichage, et le câblage est éprouvé Stripe simulé.
 - [ ] Le workflow n8n, le compte Instagram relié à une page Facebook, l'onglet
       React des deux nouveaux statuts, l'étape 6 : inchangés.

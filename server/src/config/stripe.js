@@ -80,6 +80,32 @@ const stripe = stripeConfigure
  * Appelé au démarrage : mieux vaut découvrir une clé erronée maintenant
  * qu'au premier paiement d'un utilisateur.
  */
+/**
+ * NE LAISSE SORTIR QUE LES QUATRE DERNIERS SIGNES D'UN IDENTIFIANT.
+ *
+ * L'identifiant de compte Stripe n'est pas une clé et ne permet rien à lui
+ * seul. Mais il était imprimé EN ENTIER au démarrage, donc déposé dans le
+ * journal du conteneur de production à chaque redémarrage — et un journal se
+ * copie, s'exporte et se colle dans un rapport beaucoup plus facilement
+ * qu'une variable d'environnement. Constaté le 10 décembre, pendant le
+ * déploiement du canal Instagram (voir `docs/SUIVI.md`, section 16.22).
+ *
+ * LE MASQUAGE EST FAIT ICI, PAS AU POINT D'AFFICHAGE, et c'est tout l'objet
+ * de la correction. Masquer dans `server.js` aurait réparé la seule ligne
+ * connue ; masquer dans la fonction qui PRODUIT la valeur fait que la
+ * prochaine ligne de journal, écrite par quelqu'un d'autre et ailleurs, ne
+ * pourra pas la divulguer non plus. L'identifiant complet reste disponible à
+ * l'intérieur de `verifierStripe`, là où il sert encore.
+ *
+ * Le préfixe `acct_` n'est pas conservé : il est le même pour tout compte
+ * Stripe, donc il n'apprend rien, et le garder donnerait l'illusion d'avoir
+ * masqué plus que les quatre signes rendus.
+ */
+export function masquerIdentifiant(identifiant) {
+  const texte = String(identifiant ?? '');
+  return texte.length <= 4 ? '…' : `…${texte.slice(-4)}`;
+}
+
 export async function verifierStripe() {
   if (!stripeConfigure) return { actif: false };
 
@@ -87,7 +113,12 @@ export async function verifierStripe() {
     const compte = await stripe.accounts.retrieve();
     return {
       actif: true,
-      compte: compte.id,
+      /*
+       * LE CHAMP EST NOMMÉ MASQUÉ, et ce nom fait partie de la protection : un
+       * lecteur futur ne peut pas croire qu'il tient l'identifiant complet et
+       * le recopier dans un journal, une réponse d'API ou un message d'erreur.
+       */
+      compteMasque: masquerIdentifiant(compte.id),
       // `livemode` à false garantit qu'on est bien en environnement de test.
       // Confondre les deux ferait encaisser de vrais paiements.
       test: !compte.charges_enabled || compte.id.startsWith('acct_'),

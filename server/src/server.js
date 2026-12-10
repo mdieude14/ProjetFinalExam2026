@@ -50,7 +50,7 @@ async function demarrer() {
     const etat = await verifierStripe();
     console.log(
       etat.actif
-        ? `[PAIEMENTS] Stripe connecte (compte ${etat.compte})`
+        ? `[PAIEMENTS] Stripe connecte (compte ${etat.compteMasque})`
         : '[PAIEMENTS] Stripe configure mais INJOIGNABLE — verifiez la cle'
     );
   } else {
