@@ -21038,3 +21038,204 @@ lectures, et une faute de frappe ne doit pas pouvoir atteindre la production.
       reconstruction d'image (étape 3), l'étape 6 (réduction de la portée Gmail),
       la publication de l'écran de consentement Google. Le jeton Gmail réparé le
       4 décembre expire vers le 11 décembre.
+
+## 16.22 — Le déploiement du 10 décembre : huit temps, deux étiquettes, aucun retour en arrière  `DÉPLOYÉ ET VÉRIFIÉ`
+
+Le canal Instagram et le scrutage Telegram sont en service sur le VPS depuis le
+10 décembre, 15 h 50 UTC. Le déploiement s'est fait en huit temps numérotés de
+−1 à 7, chacun avec son contrôle, et l'ordre n'était pas décoratif : **la
+nouvelle image a été construite, puis contrôlée, AVANT d'être mise en service.**
+
+### POURQUOI UN TEMPS −1, ET CE QU'IL A ÉVITÉ
+
+Avant toute écriture, un relevé de l'état réel : `HEAD` du serveur, propreté de
+l'arbre de travail, avance et retard sur `origin/main`, validité du fichier de
+composition, variables présentes dans `api.env`, conteneurs en marche, place
+disque, mémoire disponible.
+
+Il a montré un serveur **15 commits en retard**, sur l'image du 1er décembre,
+avec un arbre propre et zéro commit local — donc une avance rapide possible sans
+fusion. Si l'arbre avait porté une modification locale, l'avance rapide aurait
+échoué AVANT d'avoir touché à l'image, et c'est tout l'intérêt : le contrôle le
+moins cher passe en premier.
+
+### DEUX ÉTIQUETTES SUR LA MÊME IMAGE, ET LE REPLI DEVIENT UNE COMMANDE
+
+Au temps 1, l'image en service a reçu une seconde étiquette :
+
+```sh
+docker tag hostinger-api hostinger-api:avant-10-decembre
+```
+
+Les deux étiquettes désignaient alors le même identifiant, `7131b7797be5`. La
+reconstruction du temps 3 a déplacé `latest` vers `c2f1e33b4473` **sans toucher
+à l'autre** : une étiquette Docker est un pointeur figé, pas un alias suiveur.
+Le retour en arrière tenait donc en deux commandes, et il est resté disponible
+pendant toute l'opération.
+
+Vérifié, et pas supposé — au temps 4, avant la mise en service :
+
+```
+latest             c2f1e33b4473   45 secondes   963 Mo
+avant-10-decembre  7131b7797be5   9 jours       377 Mo
+```
+
+### L'IMAGE A PRESQUE TRIPLÉ, ET LA RAISON EST CONNUE
+
+377 Mo le 1er décembre, 963 Mo le 10. L'écart n'est pas une anomalie : la
+réparation du jeton Gmail du 4 décembre a introduit `googleapis`, qui pèse à lui
+seul l'essentiel des 586 Mo ajoutés. Reste 40 Go libres sur `/`, soit 16 %
+d'occupation : sans conséquence aujourd'hui, mais à surveiller si une deuxième
+dépendance de ce gabarit arrive. L'étape 6 — réduire la portée Gmail à
+`gmail.send` — ne changera rien à ce poids, car c'est la bibliothèque entière
+qui est installée, pas la portée qui la dimensionne.
+
+### CONTRÔLER L'IMAGE SANS LA METTRE EN SERVICE
+
+Le temps 4 lit le contenu de la nouvelle image pendant que l'ancienne continue
+de répondre :
+
+```sh
+docker compose run --rm -T --no-deps --entrypoint sh api -c 'grep -c ...'
+```
+
+`--no-deps` empêche de démarrer les services voisins, `--rm` ne laisse rien
+derrière, `--entrypoint sh` court-circuite le serveur. Les comptes relevés dans
+l'image — 3 et 8 pour `a_envoyer_instagram`, 6 pour `service/instagram`, 1 pour
+`MAIL_TRANSPORT` — sont **identiques à ceux du dépôt local au même commit**.
+C'est cette identité qui prouve que l'image contient le code déployé, et non pas
+un `grep` qui trouve quelque chose quelque part.
+
+### LE DRAPEAU `-T` N'EST PAS UN DÉTAIL DE CONFORT
+
+Le premier passage du temps 4 s'est arrêté net après le troisième contrôle, sans
+message d'erreur et sans ligne de fin. La cause n'est pas le serveur : le script
+est envoyé au shell distant **par l'entrée standard**, et `docker compose run`
+sans `-T` attache cette même entrée standard au conteneur. Le conteneur a donc
+consommé la suite du script, qui n'a jamais été exécutée.
+
+> **MÉCANISME.** Tout `docker compose run` ou `exec` dans un script transmis par
+> l'entrée standard porte `-T` **et** `< /dev/null`. Deux protections pour la
+> même panne, parce que celle-ci ne laisse aucune trace : un script tronqué
+> ressemble à un script qui a réussi jusque-là.
+
+### UN CONTRÔLE QUI ÉCHOUE N'EST PAS FORCÉMENT UN DÉFAUT CONSTATÉ
+
+Ce même temps 4 a rendu `src/services/mail.service.js:0` pour `MAIL_TRANSPORT`,
+ce qui ressemblait à une variable absente de l'image. Elle n'y était pas parce
+que **elle n'est nulle part dans ce fichier** : le nom n'est lu qu'une fois,
+dans `server/src/config/env.js`, et `mail.service.js` consomme ensuite
+`config.mail.transport`. La liste de fichiers du contrôle venait de ma mémoire
+de l'architecture, pas de l'architecture.
+
+> **MÉCANISME.** Le nombre attendu d'un contrôle distant se relève D'ABORD dans
+> le dépôt local, au même commit, par la commande exacte qui sera exécutée à
+> distance. Le contrôle compare alors deux mesures ; il ne compare plus une
+> mesure à une intuition. Sans cela, un contrôle mal écrit produit un faux
+> défaut — et un faux défaut sur une image de production coûte un retour en
+> arrière inutile.
+
+La même erreur avait déjà frappé au temps −1, sous une autre forme : `DIST`,
+dans `propager-jeton-gmail.mjs`, désigne le **répertoire de composition**
+(`<racine>/docker/n8n/hostinger`), pas la racine du dépôt. Un `cd __DIST__` suivi
+de `docker/n8n/hostinger` doublait donc le chemin, et les filtres de chemin git
+— qui se résolvent relativement au répertoire courant — ne trouvaient plus rien.
+La racine se demande à git, elle ne se déduit pas : `git rev-parse --show-toplevel`.
+
+### CE QUE LA MISE EN SERVICE A DONNÉ
+
+```
+healthy en 6 secondes
+image en service : sha256:c2f1e33b4473   (la neuve)
+[TELEGRAM] Scrutage ACTIF — les réponses arrivent sans tunnel ni adresse publique.
+aucune ligne d'erreur sur 10 minutes de journal
+```
+
+Et les quatre appels du temps 6-7, lancés **depuis l'intérieur du conteneur**,
+la clé de service lue dans son environnement et jamais affichée :
+
+| appel | code | corps |
+|---|---|---|
+| `/api/health/envoi` sans clé | 401 | `Clé de service invalide` |
+| `/api/health/envoi` avec clé | 200 | `mode: oauth2`, **`transport: smtp`** |
+| `/api/support/service/instagram/a-envoyer` sans clé | 401 | `Clé de service invalide` |
+| `/api/support/service/instagram/a-envoyer` avec clé | 200 | `nombre: 0`, file vide |
+
+`transport: smtp` est la réponse à une question précise : le service a-t-il relu
+sa configuration, et la bascule vers l'API Gmail est-elle restée non faite ?
+Les deux, et c'était la consigne. `MAIL_TRANSPORT` n'est d'ailleurs **pas
+déclaré** dans `api.env` — c'est le défaut du code qui vaut `smtp`, et la sonde
+le confirme de l'extérieur.
+
+La file Instagram répond `nombre: 0`, ce qui est l'état correct : aucun dossier
+n'y entre avant qu'un exploitant ne rédige une réponse, et le workflow n8n qui
+la vide n'existe pas encore.
+
+### DEUX CHOSES QUE LE DÉPLOIEMENT A MISES AU JOUR, ET QUI N'ÉTAIENT PAS DANS CE FICHIER
+
+**1. LE SERVEUR EST IDENTIFIABLE DEPUIS LE DÉPÔT PUBLIC, DEPUIS LE 8 NOVEMBRE.**
+Deux formes, et la seconde est la plus parlante :
+
+| ce qui est exposé | fichiers suivis | occurrences |
+|---|---|---|
+| l'adresse IP | `server/scripts/propager-jeton-gmail.mjs`, `server/scripts/transferer-n8n.mjs` | 3 |
+| le nom d'hôte complet | `docker/n8n/hostinger/Caddyfile.nom-unique` (3), `propager-jeton-gmail.mjs` (2) et les quatre workflows de `docker/n8n/workflows/` (5) | 10 |
+
+Soit **sept fichiers suivis par git et poussés sur `origin/main`**, et six
+commits qui touchent l'adresse. Le nom d'hôte est le plus coûteux des deux : il
+résout tout seul, il figure dans les URL de rappel OAuth des workflows, et il
+désigne l'éditeur n8n.
+
+Cela contredit une règle posée par le porteur du projet — « le dépôt est public :
+rien qui révèle le nom du serveur » — et aucune section de ce journal ne le
+consignait. Il faut le dire nettement : **retirer ces valeurs du code maintenant
+ne les dépublie pas.** Elles sont dans l'historique public depuis un mois, et une
+réécriture d'historique sur un dépôt public est une décision d'un autre poids, à
+prendre séparément. La protection réelle est au niveau du serveur, pas du dépôt :
+SSH par clé uniquement — déjà le cas —, pare-feu, et la section « L'API de dev
+balayée par des robots » qui demandait justement d'établir l'exposition réseau
+avant la mise en production.
+
+Et une difficulté propre aux workflows : les quatre fichiers de
+`docker/n8n/workflows/` sont des exports n8n, pas du code. L'URL de rappel y est
+une donnée de configuration que n8n réécrit à chaque export. Les en sortir
+demande donc soit de ne plus les suivre, soit de les normaliser à l'export.
+
+Cela contredit une règle posée par le porteur du projet — « le dépôt est public :
+rien qui révèle le nom du serveur » — et aucune section de ce journal ne le
+consignait. Il faut le dire nettement : **retirer l'adresse du code maintenant ne
+la dépublie pas.** Elle est dans l'historique public depuis un mois, et une
+réécriture d'historique sur un dépôt public est une décision d'un autre poids,
+à prendre séparément. La protection réelle est au niveau du serveur, pas du
+dépôt : SSH par clé uniquement — déjà le cas —, pare-feu, et la section
+« L'API de dev balayée par des robots » qui demandait justement d'établir
+l'exposition réseau avant la mise en production.
+
+Le mécanisme proposé, pour que le code cesse d'y contribuer : l'hôte se lit dans
+une variable d'environnement (`VPS_HOTE`), renseignée dans `server/.env` qui
+n'est pas suivi, et le script s'arrête avec un message clair si elle manque. Plus
+un contrôle de campagne qui refuse tout motif d'adresse IPv4 dans les fichiers
+suivis. **En attente de décision** — rien n'a été modifié.
+
+**2. L'IDENTIFIANT DE COMPTE STRIPE EST IMPRIMÉ AU DÉMARRAGE.** La ligne
+`[PAIEMENTS] Stripe connecte (compte acct_...)` le dépose dans le journal du
+conteneur à chaque démarrage. Ce n'est pas une clé et il ne permet rien à lui
+seul, mais c'est un identifiant de compte dans un journal, et la règle du projet
+veut qu'on n'affiche pas ce qui identifie. Le correctif est d'un caractère :
+n'en garder que les quatre derniers signes. **Signalé, non corrigé.**
+
+### CE QUI RESTE APRÈS LE DÉPLOIEMENT
+
+- [x] **`TELEGRAM_SCRUTAGE=actif` et la reconstruction d'image (étape 3) — FAIT
+      LE 10 DÉCEMBRE.** La variable est posée dans `api.env`, l'image reconstruite,
+      le conteneur recréé, et `Scrutage ACTIF` apparaît dans le journal.
+- [ ] **Le jeton Gmail expire vers le 11 décembre** — demain. L'écran de
+      consentement Google en mode « Test » fait expirer tout jeton de
+      rafraîchissement au bout de sept jours ; celui du serveur a été réparé le
+      4 décembre. La réautorisation est préparée et attend que l'application soit
+      publiée « In production », seule correction durable.
+- [ ] **L'adresse du serveur dans le dépôt public** : décision à prendre, voir
+      ci-dessus. Ni le mécanisme ni la réécriture d'historique n'ont été engagés.
+- [ ] **L'identifiant Stripe au démarrage** : correctif d'une ligne, non engagé.
+- [ ] Le workflow n8n, le compte Instagram relié à une page Facebook, l'onglet
+      React des deux nouveaux statuts, l'étape 6 : inchangés.
