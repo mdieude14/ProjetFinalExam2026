@@ -21502,3 +21502,75 @@ avant de toucher à ce fichier.
 - [ ] **La réécriture de l'histoire publique** reste une décision séparée et non
       engagée : retirer ces valeurs de l'état présent ne les retire pas des six
       commits qui les ont introduites depuis le 8 novembre.
+
+---
+
+## 16.24 — La marque posée, et une suite dont le prérequis est devenu faux  `LIVRÉ ET TESTÉ` / `PRÉREQUIS À ADAPTER`
+
+Le logo Vite a été remplacé par celui de CoachConnect : favicon, icône Apple,
+icônes 192/512 et maskable du manifeste, image Open Graph, barre de navigation,
+pages de connexion et d'inscription. Les sources fournies font 1024 pixels de
+côté ; elles ne sont pas servies. Deux rendus intermédiaires sont générés pour
+l'interface — un symbole de 64 et un logo de 256 — parce que le premier jet
+importait les sources telles quelles et faisait descendre quatre-vingt-dix kio
+pour afficher trente-deux pixels.
+
+La campagne complète a été lancée avant le commit, relais Stripe en marche et
+navigateur fermé : **41 suites, 2530 vérifications sur 2536, 39 suites vertes**.
+
+### DEUX ÉCHECS, AUCUN DANS NOTRE CODE
+
+Le premier est connu et déjà consigné : `test:geocodage` appelle le vrai service
+de géocodage, bridé à une requête par seconde, et abandonne à quatre secondes.
+Les deux cas qui tombent sont les seuls à enchaîner une requête de plus.
+Relancée seule, la suite rend 45 sur 45.
+
+Le second mérite d'être écrit, parce qu'il ne se réparera pas tout seul.
+
+### UN PRÉREQUIS QUI EST DEVENU FAUX LE 8 NOVEMBRE, SANS QUE RIEN NE LE DISE
+
+`client/test:support` ouvre un navigateur sur le poste, affiche le widget
+d'assistance et attend qu'un ticket soit écrit par l'agent. Pour cela il lui faut
+un n8n **local**, à l'écoute sur le port 5678, dont le flux accepte l'origine
+`http://localhost:5173`.
+
+Ces deux conditions étaient vraies quand la suite a été écrite. Elles ont cessé
+de l'être le 8 novembre, au commit `83838e6` — « n8n : les six flux bascules sur
+les adresses de production » —, qui a remplacé `allowedOrigins` par l'adresse
+Vercel, puis au commit `6a6ecdc` qui l'a portée sur le domaine définitif. Le
+conteneur local, lui, est arrêté depuis treize jours.
+
+La suite a donc échoué sur quatre vérifications, et son échec ne dit **rien** de
+notre code : le widget a correctement affiché son message d'indisponibilité, et
+la cinquième vérification de la section — « annoncer un conseiller implique un
+dossier escaladé » — est passée.
+
+Il y a en réalité deux murs empilés, et il importe de ne pas les confondre :
+
+1. **le n8n local est éteint.** C'est la cause immédiate : le navigateur a frappé
+   à une porte locale derrière laquelle il n'y a personne. Il n'a jamais tenté
+   de joindre la production ;
+2. **le flux versionné n'autorise plus que l'origine Vercel.** Ce mur-là ne se
+   manifesterait qu'une fois le conteneur démarré, et son état réel vit dans le
+   volume du conteneur, pas dans le dépôt.
+
+### LA DÉCISION DU 16 DÉCEMBRE
+
+Le conteneur local **ne sera pas redémarré**. Les flux vivent en production
+depuis le 8 novembre ; le vrai widget sera éprouvé sur le site en ligne après le
+déploiement, c'est-à-dire là où il tourne pour de bon.
+
+Ce qui reste à faire porte donc sur la suite, pas sur le service :
+
+- [ ] **`client/test:support` doit se déclarer « non applicable »** quand aucun
+      n8n local ne répond sur le port 5678, au lieu d'échouer. Un rouge qui ne
+      désigne aucun défaut finit par être lu comme du bruit, et le jour où la
+      suite tombera pour une vraie raison, personne ne la croira.
+
+La leçon est la même que celle du contrôle d'exposition, et elle est outillée
+plutôt que morale : **une suite dont le prérequis a changé ne le signale pas
+elle-même.** Le prérequis a cessé d'être vrai le jour où les flux sont passés en
+production, et rien dans la bascule n'a demandé « et les tests qui s'appuient
+dessus ? ». Le `--prerequis` du lanceur sait déjà lire l'état des conteneurs ;
+c'est là que la distinction entre « échoué » et « non applicable » doit se
+prendre.
