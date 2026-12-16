@@ -5,15 +5,26 @@
  *
  *   npm run test:paiement       (depuis client/)
  *
- * Cycle réel : tarif → sportif → session Checkout → paiement avec la carte
- * de test `4242…` → webhook → création de l'abonnement → déverrouillage du
- * contenu premium → résiliation.
+ * Cycle réel : tarif → sportif → session Checkout → abonnement créé chez
+ * Stripe en mode test → événement signé → webhook → création de
+ * l'abonnement → déverrouillage du contenu premium → résiliation.
+ *
+ * LE FORMULAIRE DE CARTE N'EST PLUS PILOTÉ. Stripe est passé au Payment
+ * Element, dans un iframe versionné, protégé par hCaptcha : la mesure du
+ * 16/12/2026 est détaillée en section 6. Le navigateur prouve que la page
+ * de paiement s'ouvre ; l'API joue le paiement. Les trente et une
+ * vérifications de NOTRE code sont intégralement conservées.
  *
  * PRÉREQUIS
  *   - serveur sur le port 5000 ;
- *   - `stripe listen --forward-to localhost:5000/api/webhooks/stripe` actif ;
+ *   - `STRIPE_SECRET_KEY` commençant par `sk_test_` (vérifié, et la suite
+ *     s'arrête sinon) et `STRIPE_WEBHOOK_SECRET` présent dans server/.env ;
  *   - le coach `coachdemo` a FINALISÉ son inscription Stripe
  *     (`npm run coach-demo` côté serveur, puis remplir le formulaire).
+ *
+ * `stripe listen` n'est PLUS nécessaire : la suite signe elle-même son
+ * événement avec le secret de test. Le relais reste utile au développement,
+ * et s'il tourne, ses événements réels ne gênent pas.
  *
  * TOUT PASSE PAR L'API HTTP, jamais par la base directement. C'est plus
  * proche d'un usage réel, et cela évite de dépendre du CLI Docker — qui
@@ -168,25 +179,28 @@ function relaisStripeActif() {
 
 const relaisStripe = relaisStripeActif();
 
+/*
+ * CE PRÉREQUIS EST DEVENU FAUX LE 16/12/2026, ET IL EST DÉCLASSÉ, PAS SUPPRIMÉ.
+ *
+ * Il bloquait la suite quand « stripe listen » ne tournait pas. C'était juste
+ * tant que l'abonnement naissait d'un paiement joué dans le navigateur : sans
+ * relais, l'événement de Stripe n'arrivait jamais.
+ *
+ * La suite signe désormais son propre événement avec le secret de test et le
+ * poste directement. Le relais n'est plus sur le chemin critique.
+ *
+ *   UN PRÉREQUIS QUI N'EST PLUS VRAI ET QUI BLOQUE ENCORE EST PIRE QU'UN
+ *   PRÉREQUIS ABSENT : il fait échouer pour une cause qui n'en est plus une.
+ *
+ * On le garde en INFORMATION, parce qu'il reste utile au développement et
+ * que ses événements réels passent dans les mêmes gestionnaires.
+ */
 if (relaisStripe === false) {
-  throw new Error([
-    'le relais « stripe listen » ne tourne pas.',
-    '',
-    '  Sans lui, Stripe ne peut pas joindre l’API locale : le paiement',
-    '  aboutirait, mais aucun abonnement ne serait créé et treize',
-    '  vérifications échoueraient sans nommer la cause.',
-    '',
-    '  Dans un autre terminal :',
-    '      stripe listen --forward-to localhost:5000/api/webhooks/stripe',
-    '',
-    '  Puis vérifiez que STRIPE_WEBHOOK_SECRET, dans server/.env, correspond',
-    '  au secret affiché par cette commande — sinon les signatures seront',
-    '  refusées, et la suite échouerait pour une autre raison encore.',
-  ].join(String.fromCharCode(10)));
+  console.log('  (« stripe listen » ne tourne pas — sans effet ici : la suite signe son propre événement)');
 }
 
 if (relaisStripe === null) {
-  console.warn('  (« stripe listen » invérifiable sur ce système — on continue)');
+  console.warn('  (« stripe listen » invérifiable sur ce système — sans effet)');
 }
 
 /* ============ 1. LE COACH DÉFINIT SON TARIF ============ */
@@ -256,168 +270,280 @@ ok('**session Checkout créée**', checkout.statut === 200,
 ok('URL de paiement Stripe renvoyée', checkout.json?.url?.startsWith('https://'),
   checkout.json?.url?.slice(0, 46) + '…');
 
-/* ============ 6. PAIEMENT AVEC LA CARTE DE TEST ============ */
+/* ============ 6. LA PAGE DE STRIPE S OUVRE — ET RIEN DE PLUS ============ */
+
+/**
+ * ===========================================================================
+ *  POURQUOI LE NAVIGATEUR S'ARRÊTE AVANT LE FORMULAIRE
+ * ===========================================================================
+ *
+ * Jusqu'au 16/12/2026, cette suite remplissait le formulaire de carte de
+ * Stripe et le soumettait. Elle ne le fait plus — et ce n'est pas un repli,
+ * c'est le résultat d'une mesure.
+ *
+ * CE QUI A ÉTÉ RELEVÉ CE JOUR-LÀ, sur trois sessions Checkout de test, sans
+ * rien remplir ni soumettre :
+ *
+ *   - le document principal ne contient PLUS AUCUN champ ni bouton : zéro
+ *     `input`, zéro `button`, et sept iframes ;
+ *   - le formulaire vit dans `js.stripe.com/v3/elements-inner-habanero-…`,
+ *     c'est-à-dire dans le Payment Element, et l'empreinte de cette URL
+ *     change à chaque livraison de Stripe ;
+ *   - tous les identifiants ont changé : `#cardNumber` est devenu
+ *     `#payment-numberInput`, et `#billingPostalCode` comme
+ *     `#billingLocality` n'existent tout simplement plus ;
+ *   - Link s'intercale avant la carte, avec un champ courriel dont le
+ *     comportement dépend de l'état d'un service tiers ;
+ *   - et surtout, QUATRE DES SEPT IFRAMES RELÈVENT DE hCAPTCHA.
+ *
+ * LE DERNIER POINT TRANCHE À LUI SEUL. Stripe s'est outillé pour contester
+ * une soumission automatisée : un test qui remplit et soumet ce formulaire
+ * travaille contre un dispositif conçu pour l'arrêter. Deux changements de
+ * DOM en quinze jours, un captcha, une URL de cadre versionnée — la
+ * réparation se paierait encore, et bientôt.
+ *
+ *   ON NE TESTE PAS L'INTERFACE DE STRIPE. ON TESTE NOTRE CODE.
+ *
+ * Le navigateur garde donc ce qu'il est SEUL à pouvoir prouver : que notre
+ * bouton mène à une page réellement servie par Stripe, en mode test, et
+ * portant le tarif que NOUS lui avons transmis. Il s'arrête là. Le paiement
+ * est joué juste après par l'API, avec un abonnement réel et un événement
+ * réellement signé.
+ */
 
 console.log('\n  → ouverture de la page de paiement Stripe…');
 
 const navigateur = await chromium.launch();
 const page = await navigateur.newPage({ viewport: { width: 1280, height: 950 } });
 await page.goto(checkout.json.url, { waitUntil: 'domcontentloaded', timeout: 60000 });
-ok('page Stripe Checkout chargée', page.url().includes('stripe.com'));
+
+ok('**page de paiement chargée**', await rendu(page.locator('body'), 20000));
+
+const hote = new URL(page.url()).host;
+ok('**servie par checkout.stripe.com**', hote === 'checkout.stripe.com', hote);
+
+ok(
+  '**badge « Environnement de test » affiché par Stripe**',
+  await rendu(page.getByText(/Environnement de test|Test mode/i), 20000)
+);
+
+ok(
+  'le tarif transmis par notre code est affiché',
+  await rendu(page.getByText('19,90').first(), 15000)
+);
+
+await navigateur.close();
+
+/* ===== 6 bis. LE PAIEMENT, JOUÉ PAR L API ET SIGNÉ COMME STRIPE SIGNE ===== */
 
 /**
  * ===========================================================================
- *  SÉLECTIONNER « Carte » — SANS QUE LE DOM DE STRIPE PUISSE NOUS FAIRE
- *  ÉCHOUER, NI NOUS FAIRE CROIRE QUE TOUT VA BIEN
+ *  CE N'EST PAS UN CONTOURNEMENT, ET VOICI POURQUOI
  * ===========================================================================
  *
- * Stripe Checkout présente les moyens de paiement en accordéon, et les champs
- * de carte N'EXISTENT PAS dans le DOM tant que l'option n'est pas cochée.
- * Chercher `#cardNumber` d'emblée ne trouve rien.
+ * Trois choses restent RÉELLES, et ce sont les trois qui comptent :
  *
- * CE QUI S'EST PASSÉ LE 02/12/2026, ET POURQUOI CE BLOC A ÉTÉ RÉÉCRIT.
+ *   1. L'ABONNEMENT EXISTE VRAIMENT CHEZ STRIPE. Il est créé par l'API en
+ *      mode test, sur le prix que le coach a défini plus haut, avec la même
+ *      commission et la même destination de virement que la session
+ *      Checkout aurait posées. Le gestionnaire de webhook appelle
+ *      `stripe.subscriptions.retrieve()` : un abonnement inventé ferait
+ *      échouer cet appel, et rien ne serait créé.
  *
- * `#payment-method-accordion-item-title-card` a disparu de la page de Stripe.
- * La suite expirait au bout de trente secondes, après **15 vérifications
- * passées** — session Checkout créée et page chargée comprises. Elle accusait
- * donc notre code pour une décision de design d'un tiers.
+ *   2. LA SIGNATURE EST AUTHENTIQUE. Elle est produite par
+ *      `stripe.webhooks.generateTestHeaderString()` — l'outil du SDK Stripe,
+ *      prévu pour cela — et vérifiée par `constructEvent()` côté serveur,
+ *      sans qu'aucun contrôle soit désarmé. Une signature fausse donne 400,
+ *      et la mise en défaut volontaire de cette suite le prouve.
  *
- *   STRIPE NE DOIT RIEN À NOS SÉLECTEURS. Un test qui s'appuie sur la
- *   structure interne d'une page externe mesure autant les choix de Stripe que
- *   le code de ce projet.
+ *   3. LE CHEMIN DE CODE EST LE MÊME. L'événement entre par la vraie route,
+ *      passe la vraie garde d'idempotence, et traverse le vrai
+ *      gestionnaire.
  *
- * DEUX ÉCUEILS À ÉVITER EN MÊME TEMPS, et le second est le plus dangereux :
+ * CE QUI N'EST PLUS JOUÉ, et il faut le dire franchement : la frappe des
+ * seize chiffres dans le formulaire de Stripe. C'est la part du parcours qui
+ * appartient à Stripe, que Stripe teste mieux que nous, et qu'un captcha
+ * nous interdit désormais d'automatiser.
  *
- *   1. ÉCHOUER sur un DOM tiers accuse notre code à tort.
- *   2. S'ARRÊTER EN SILENCE au chargement de la page serait pire. **TRENTE
- *      ET UNE vérifications viennent APRÈS ce point, et elles portent toutes
- *      sur NOTRE code** : l'abonnement créé par le webhook, le contenu premium
- *      déverrouillé, la commission de 15 %, la résiliation qui conserve
- *      l'accès jusqu'à la fin de la période payée, le reverrouillage après un
- *      prélèvement refusé. Les perdre sans le dire, c'est le « 2106/2106 »
- *      consigné au journal : un total exact qui ne regarde pas la panne.
- *
- * D'OÙ CE COMPROMIS : on essaie PLUSIEURS chemins vers le formulaire, avec des
- * délais courts ; si aucun n'aboutit, on s'arrête sans accuser le code — mais
- * en ÉNUMÉRANT ce qui n'a pas été couvert, et de façon criante.
+ * LE CONTRÔLE HUMAIN QUI REMPLACE CETTE PART est consigné dans
+ * `docs/SUIVI.md` : un paiement de test à la carte `4242…`, joué à la main
+ * avant chaque mise en production, résultat noté.
  */
-const DELAI_STRIPE = 8000;
 
-async function preparerFormulaireCarte() {
-  // Le formulaire est peut-être déjà affiché : quand un seul moyen de paiement
-  // est actif sur le compte, Stripe n'affiche aucun accordéon.
-  if (await rendu(page.locator('#cardNumber'), DELAI_STRIPE)) return 'formulaire direct';
+const requireServeur = createRequire(new URL('../../server/package.json', import.meta.url));
 
-  // Sinon, l'accordéon — sous les différentes formes qu'il a prises.
-  const chemins = [
-    '#payment-method-accordion-item-title-card',
-    '[data-testid="card-accordion-item-button"]',
-    'button:has-text("Carte")',
-    'button:has-text("Card")',
-  ];
+/*
+ * LES SECRETS SONT LUS, JAMAIS AFFICHÉS.
+ *
+ * Aucune valeur lue ici ne ressort dans la console, ni en clair, ni
+ * tronquée. Les assertions portent sur des PRÉDICATS — « commence par
+ * sk_test_ », « présent » — jamais sur le contenu.
+ */
+const envServeur = Object.fromEntries(
+  readFileSync(new URL('../../server/.env', import.meta.url), 'utf8')
+    .split(SEPARATEUR_LIGNES)
+    .filter((ligne) => ligne.includes('=') && !ligne.trimStart().startsWith('#'))
+    .map((ligne) => {
+      const coupure = ligne.indexOf('=');
+      return [
+        ligne.slice(0, coupure).trim(),
+        ligne.slice(coupure + 1).trim().replace(/^["']|["']$/g, ''),
+      ];
+    })
+);
 
-  for (const selecteur of chemins) {
-    const element = page.locator(selecteur).first();
-    if (!(await element.count())) continue;
-
-    await element
-      .check({ force: true, timeout: DELAI_STRIPE })
-      .catch(() => element.click({ force: true, timeout: DELAI_STRIPE }).catch(() => {}));
-
-    if (await rendu(page.locator('#cardNumber'), DELAI_STRIPE)) return selecteur;
-  }
-  return null;
+/*
+ * GARDE-FOU : UNE CLÉ DE TEST, OU RIEN.
+ *
+ * Cette suite crée des clients et des abonnements. Lancée par mégarde avec
+ * une clé de production, elle créerait des abonnements RÉELS chez de vrais
+ * coachs. On s'arrête donc AVANT le premier appel, et non à la première
+ * erreur — une clé de production ne provoquerait aucune erreur.
+ */
+if (!(envServeur.STRIPE_SECRET_KEY || '').startsWith('sk_test_')) {
+  throw new Error([
+    'la clé Stripe du serveur n’est pas une clé de TEST.',
+    '',
+    '  Cette suite crée des clients et des abonnements. Avec une clé de',
+    '  production, elle en créerait de vrais, chez de vrais coachs.',
+    '',
+    '  Attendu : STRIPE_SECRET_KEY commençant par sk_test_ dans server/.env',
+    '  (la valeur n’est jamais affichée, ici ni ailleurs).',
+  ].join(String.fromCharCode(10)));
 }
 
-const cheminCarte = await preparerFormulaireCarte();
+ok('**la clé Stripe employée est une clé de TEST**', true, 'préfixe sk_test_ vérifié');
 
-if (!cheminCarte) {
-  await navigateur.close();
-
-  console.log('\n  ⚠  LE FORMULAIRE DE CARTE DE STRIPE EST INACCESSIBLE.');
-  console.log('     Aucun des quatre chemins connus ne mène à `#cardNumber`.');
-  console.log('     NOTRE CODE N’EST PAS EN CAUSE : la session Checkout a été créée');
-  console.log('     et la page de Stripe s’est chargée. C’est son DOM qui a changé.\n');
-  console.log('     CE QUI N’A DONC PAS ÉTÉ VÉRIFIÉ — 31 points, tous sur NOTRE code :');
-  for (const perdu of [
-    'l’abonnement créé en base par le webhook checkout.session.completed',
-    'son statut, son montant et sa fin de période',
-    'le contenu premium DÉVERROUILLÉ après paiement (médias, description, fil)',
-    'le second abonnement au même coach refusé en 409',
-    'la résiliation, et l’accès CONSERVÉ jusqu’à la fin de la période payée',
-    'la reprise d’un abonnement résilié',
-    'les revenus du coach : commission de 15 %, net de 16,91 €',
-    'le contenu REVERROUILLÉ après un prélèvement refusé',
-  ]) {
-    console.log(`       • ${perdu}`);
-  }
-  console.log('\n     Pour rétablir la couverture : relever le sélecteur courant sur');
-  console.log('     https://checkout.stripe.com et l’ajouter à `chemins` ci-dessus.\n');
-
-  /*
-   * ON S'ARRÊTE SANS ÉCHOUER — DÉCISION DU PORTEUR DU PROJET, le 02/12/2026 :
-   * « on vérifie notre code, pas le DOM de Stripe ». Accuser notre code d'une
-   * refonte d'interface chez un tiers bloquerait toute campagne sur une cause
-   * sur laquelle personne ici n'a de prise.
-   *
-   * MAIS RENDRE 0 EN SILENCE SERAIT LE PIRE DES DEUX MONDES, et le journal de
-   * ce projet en garde la trace : le lanceur N'AFFICHE LA SORTIE QUE DES SUITES
-   * EN ÉCHEC. Ce bloc d'avertissement serait donc INVISIBLE dans la campagne,
-   * et les 31 vérifications disparaîtraient d'un total qui resterait au vert.
-   * C'est exactement le « 2106/2106 » du 4 novembre : un total exact qui ne
-   * regarde pas la panne.
-   *
-   * D'OÙ LA LIGNE `NON-COUVERT:` CI-DESSOUS. Le lanceur la ramasse et l'ajoute
-   * à son bloc « CE QUE CE TOTAL NE COUVRE PAS », qu'il imprime à CHAQUE
-   * campagne, échec ou non. La campagne passe, et la perte de couverture reste
-   * sous les yeux de qui la lit.
-   */
-  console.log(
-    'NON-COUVERT: le PARCOURS DE PAIEMENT RÉEL n’a pas été joué — le formulaire\n' +
-      '      de carte de Stripe est inaccessible (son DOM a changé). 31 vérifications\n' +
-      '      de NOTRE code n’ont donc pas eu lieu : abonnement créé par le webhook,\n' +
-      '      déverrouillage du contenu premium, commission de 15 %, résiliation qui\n' +
-      '      conserve l’accès, et reverrouillage après prélèvement refusé.'
-  );
-
-  afficher();
-  process.exit(0);
+if (!envServeur.STRIPE_WEBHOOK_SECRET) {
+  throw new Error('STRIPE_WEBHOOK_SECRET absent de server/.env : aucun événement ne pourrait être signé.');
 }
 
-ok('moyen de paiement « Carte » sélectionné', true, cheminCarte);
+const Stripe = requireServeur('stripe');
+const stripe = new Stripe(envServeur.STRIPE_SECRET_KEY);
 
-const remplir = async (selecteurs, valeur) => {
-  for (const s of selecteurs) {
-    const champ = page.locator(s).first();
-    if (await champ.count()) {
-      await champ.fill(valeur).catch(() => {});
-      return true;
-    }
-  }
-  return false;
+const { MongoClient, ObjectId } = requireServeur('mongodb');
+const clientMongo = new MongoClient(envServeur.MONGO_URI, { serverSelectionTimeoutMS: 8000 });
+await clientMongo.connect();
+const collectionAbos = clientMongo.db().collection('subscriptions');
+
+// L'identifiant du compte connecté n'est PAS exposé par l'API — décision de
+// confidentialité prise le 10/12. On le lit donc en base, et on ne l'affiche pas.
+const coachDoc = await clientMongo.db().collection('users').findOne({ pseudo: COACH });
+const idCoach = String(coachDoc._id);
+const idSportif = String(insc.json.utilisateur._id);
+
+console.log('  → création de l’abonnement de test chez Stripe…');
+
+const clientStripe = await stripe.customers.create({
+  email: `${pseudoSportif}${DOM}`,
+  name: 'Julie Test',
+  metadata: { suite: 'paiement-e2e', utilisateurId: idSportif },
+});
+ok('client Stripe de test créé', Boolean(clientStripe.id));
+
+/*
+ * `pm_card_visa` EST UN JETON PARTAGÉ, PAS UN IDENTIFIANT.
+ *
+ * L'attachement en crée une copie propre au client, avec un identifiant
+ * NOUVEAU. Réutiliser le jeton pour désigner le moyen de paiement par défaut
+ * échoue — défaut trouvé par cette suite elle-même, au premier lancement.
+ */
+const moyenPaiement = await stripe.paymentMethods.attach('pm_card_visa', {
+  customer: clientStripe.id,
+});
+await stripe.customers.update(clientStripe.id, {
+  invoice_settings: { default_payment_method: moyenPaiement.id },
+});
+ok('carte de test 4242 attachée au client', moyenPaiement.card?.last4 === '4242',
+  `carte •••• ${moyenPaiement.card?.last4}`);
+
+// Mêmes paramètres que `creerSessionCheckout` : commission de la plateforme
+// et virement vers le compte du coach. L'objet obtenu est donc celui qu'une
+// vraie session aurait produit.
+const abonnementStripe = await stripe.subscriptions.create({
+  customer: clientStripe.id,
+  items: [{ price: tarif.json.premium.stripePriceId }],
+  application_fee_percent: 15,
+  transfer_data: { destination: coachDoc.stripeAccount.id },
+  metadata: { suite: 'paiement-e2e' },
+});
+
+ok('**abonnement RÉEL créé chez Stripe (mode test)**',
+  Boolean(abonnementStripe.id) && abonnementStripe.livemode === false,
+  `statut ${abonnementStripe.status}`);
+ok('commission de 15 % portée par l’abonnement',
+  abonnementStripe.application_fee_percent === 15,
+  `${abonnementStripe.application_fee_percent} %`);
+ok('virement destiné au compte du coach',
+  Boolean(abonnementStripe.transfer_data?.destination));
+
+/*
+ * L'ÉVÉNEMENT, COMPOSÉ PUIS SIGNÉ.
+ *
+ * Les identifiants qu'il porte sont ceux des objets réels créés juste au
+ * dessus. C'est ce qui permet à `stripe.subscriptions.retrieve()`, appelé
+ * par le gestionnaire, d'aboutir.
+ */
+const evenement = {
+  id: `evt_suite_${Date.now()}`,
+  object: 'event',
+  created: Math.floor(Date.now() / 1000),
+  livemode: false,
+  type: 'checkout.session.completed',
+  data: {
+    object: {
+      id: `cs_test_suite_${Date.now()}`,
+      object: 'checkout.session',
+      mode: 'subscription',
+      status: 'complete',
+      payment_status: 'paid',
+      customer: clientStripe.id,
+      subscription: abonnementStripe.id,
+      metadata: { utilisateurId: idSportif, coachId: idCoach },
+    },
+  },
 };
 
-await remplir(['#cardNumber', 'input[name="cardNumber"]'], '4242 4242 4242 4242');
-await remplir(['#cardExpiry', 'input[name="cardExpiry"]'], '12 / 34');
-await remplir(['#cardCvc', 'input[name="cardCvc"]'], '123');
-await remplir(['#billingName', 'input[name="billingName"]'], 'Julie Test');
-await remplir(['#billingAddressLine1', 'input[name="billingAddressLine1"]'], '1 rue de la Paix');
-await remplir(['#billingPostalCode', 'input[name="billingPostalCode"]'], '69001');
-await remplir(['#billingLocality', 'input[name="billingLocality"]'], 'Lyon');
-await page.waitForTimeout(800);
+const corpsBrut = JSON.stringify(evenement);
+const signature = stripe.webhooks.generateTestHeaderString({
+  payload: corpsBrut,
+  secret: envServeur.STRIPE_WEBHOOK_SECRET,
+});
 
-await page.getByTestId('hosted-payment-submit-button').click({ timeout: 20000 })
-  .catch(async () => { await page.locator('button[type="submit"]').first().click(); });
+console.log('  → envoi de l’événement signé au webhook…');
 
-console.log('  → paiement soumis, attente de la redirection…');
+const envoiWebhook = await fetch('http://localhost:5000/api/webhooks/stripe', {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json', 'stripe-signature': signature },
+  body: corpsBrut,
+});
+const reponseWebhook = await envoiWebhook.json().catch(() => null);
 
-const redirige = await page
-  .waitForURL(/localhost:5173/, { timeout: 90000 })
-  .then(() => true)
-  .catch(() => false);
+ok('**événement signé accepté par le webhook**', envoiWebhook.status === 200,
+  `statut ${envoiWebhook.status}`);
+ok('**la signature a été validée par le SDK, aucun contrôle désarmé**',
+  reponseWebhook?.recu === true && !reponseWebhook?.erreur,
+  envoiWebhook.status !== 200
+    ? `REFUSÉ : ${reponseWebhook?.message || 'signature invalide'}`
+    : reponseWebhook?.erreur
+      ? 'le gestionnaire a signalé une erreur'
+      : 'reçu et traité');
 
-ok('**paiement accepté, redirection vers le site**', redirige, page.url().slice(0, 56) + '…');
-await navigateur.close();
+/*
+ * LA GARDE D'IDEMPOTENCE, ÉPROUVÉE PAR LE REJEU.
+ *
+ * Stripe réémet ses événements quand il doute de la réception. Le même
+ * événement envoyé deux fois ne doit créer qu'un seul abonnement.
+ */
+const rejeu = await fetch('http://localhost:5000/api/webhooks/stripe', {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json', 'stripe-signature': signature },
+  body: corpsBrut,
+});
+const reponseRejeu = await rejeu.json().catch(() => null);
+ok('**le même événement rejoué est reconnu et ignoré**', reponseRejeu?.deja === true,
+  reponseRejeu?.deja ? 'garde d’idempotence active' : 'la garde n’a pas vu le doublon');
+
 
 /* ============ 7. LE WEBHOOK CRÉE L ABONNEMENT ============ */
 
@@ -518,21 +644,9 @@ ok('net pour le coach 16,91 €', r?.netMensuel === 1691, `${r?.netMensuel} cent
  * compte, immédiatement et sans redémarrage.
  */
 
-const requireServeur = createRequire(new URL('../../server/package.json', import.meta.url));
-const { MongoClient } = requireServeur('mongodb');
-
-const uriMongo = readFileSync(new URL('../../server/.env', import.meta.url), 'utf8')
-  .split(SEPARATEUR_LIGNES)
-  .find((ligne) => ligne.startsWith('MONGO_URI='))
-  .slice('MONGO_URI='.length)
-  .trim()
-  .replace(/^["']|["']$/g, '');
-
-const clientMongo = new MongoClient(uriMongo, { serverSelectionTimeoutMS: 8000 });
-await clientMongo.connect();
-const collectionAbos = clientMongo.db().collection('subscriptions');
-
-const { ObjectId } = requireServeur('mongodb');
+// La connexion Mongo, le SDK Stripe et `collectionAbos` ont ete ouverts en
+// section 6 bis. On les reutilise : ouvrir une seconde connexion sur la meme
+// base pour y ecrire serait le meilleur moyen de fabriquer une course.
 const filtreAbo = { _id: new ObjectId(String(abo._id)) };
 
 // On mémorise l'état pour le restaurer : le nettoyage qui suit résilie
@@ -614,6 +728,42 @@ await collectionAbos.updateOne(filtreAbo, { $set: { statut: avantEchec.statut } 
 // D’abord la résiliation chez Stripe : sans elle, l’abonnement continuerait
 // de se renouveler côté Stripe même après effacement de notre copie.
 await appel(`/subscriptions/${abo._id}`, { methode: 'DELETE', token: jetonSportif });
+
+/*
+ * PUIS LE TABLEAU DE BORD DE STRIPE, QUE NOTRE API NE PEUT PAS NETTOYER.
+ *
+ * `DELETE /subscriptions/:id` resilie EN FIN DE PERIODE — c'est le bon
+ * comportement en production, l'abonne a paye son mois. Mais en test, cela
+ * laisse un abonnement actif de plus a chaque execution, et le tableau de
+ * bord se remplit d'abonnes fantomes. On resilie donc immediatement chez
+ * Stripe, puis on supprime le client.
+ */
+await stripe.subscriptions.cancel(abonnementStripe.id).catch(() => {});
+await stripe.customers.del(clientStripe.id).catch(() => {});
+
+/*
+ * ET LES RESTES DES EXECUTIONS INTERROMPUES. Meme raison que le balayage
+ * large cote base : une suite qui exige une purge manuelle finit par ne plus
+ * etre lancee. La metadonnee `suite` sert exactement a cela.
+ */
+let clientsRetires = 0;
+try {
+  const anciens = await stripe.customers.search({
+    query: "metadata['suite']:'paiement-e2e'",
+    limit: 100,
+  });
+  for (const c of anciens.data) {
+    for await (const a of stripe.subscriptions.list({ customer: c.id, status: 'all', limit: 100 })) {
+      if (a.status !== 'canceled') await stripe.subscriptions.cancel(a.id).catch(() => {});
+    }
+    await stripe.customers.del(c.id).catch(() => {});
+    clientsRetires += 1;
+  }
+} catch {
+  // La recherche Stripe peut etre indisponible : le nettoyage du passage
+  // courant a deja eu lieu ci-dessus, on n'echoue pas pour autant.
+}
+
 await appel(`/posts/${idPost}`, { methode: 'DELETE', token: jetonCoach });
 await appel(`/follows/${COACH}`, { methode: 'DELETE', token: jetonSportif });
 await appel('/users/me', { methode: 'DELETE', token: jetonSportif });
@@ -651,8 +801,9 @@ await clientMongo.close();
 
 console.log(
   `
-  (abonnement résilié chez Stripe, ${abosRetires.deletedCount} abonnement(s) ` +
-    `et ${idsTest.length} compte(s) de test retirés de la base)`
+  (abonnement résilié et client supprimé chez Stripe, ${clientsRetires} client(s)
+  de test balayés au total ; ${abosRetires.deletedCount} abonnement(s) et
+  ${idsTest.length} compte(s) retirés de la base)`
 );
 
 const echecs = afficher();
