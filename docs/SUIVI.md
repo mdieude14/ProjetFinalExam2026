@@ -21291,14 +21291,214 @@ verdict, pas seulement un affichage.
 - [x] **`TELEGRAM_SCRUTAGE=actif` et la reconstruction d'image (étape 3) — FAIT
       LE 10 DÉCEMBRE.** La variable est posée dans `api.env`, l'image reconstruite,
       le conteneur recréé, et `Scrutage ACTIF` apparaît dans le journal.
-- [ ] **Le jeton Gmail expire vers le 11 décembre** — demain. L'écran de
-      consentement Google en mode « Test » fait expirer tout jeton de
-      rafraîchissement au bout de sept jours ; celui du serveur a été réparé le
-      4 décembre. La réautorisation est préparée et attend que l'application soit
-      publiée « In production », seule correction durable.
-- [ ] **L'adresse du serveur dans le dépôt public** : décision à prendre, voir
-      ci-dessus. Ni le mécanisme ni la réécriture d'historique n'ont été engagés.
+- [x] **Le jeton Gmail du serveur — RÉAUTORISÉ DANS LA NUIT DU 14 AU 15
+      DÉCEMBRE.** L'application du compte support a été publiée « In
+      production », ce qui supprime l'expiration à sept jours ; le jeton a été
+      réémis, propagé au serveur et contre-vérifié par empreinte, et la sonde
+      répond `envoi OK` en `oauth2`. Voir 16.23. Restent l'identifiant Gmail de
+      n8n, qui a son propre jeton, et l'étape 6.
+- [ ] **L'adresse du serveur dans le dépôt public** : le mécanisme EXISTE
+      désormais — `verifier:exposition`, garé sur la branche
+      `correctif/exposition-reseau` et volontairement NON appliqué, voir 16.23.
+      La réécriture de l'histoire publique reste une décision séparée et non
+      engagée.
 - [x] **L'identifiant Stripe au démarrage — FAIT LE 10 DÉCEMBRE.** Masqué à la
       source, pas au point d'affichage, et le câblage est éprouvé Stripe simulé.
 - [ ] Le workflow n8n, le compte Instagram relié à une page Facebook, l'onglet
       React des deux nouveaux statuts, l'étape 6 : inchangés.
+
+---
+
+## 16.23 — Le contrôle qui s'est signalé lui-même, et le jeton que la production refusait déjà  `RÉAUTORISÉ ET VÉRIFIÉ` / `CORRECTIF GARÉ`
+
+**Les 11 et 15 décembre 2026.** Deux travaux sans rapport l'un avec l'autre —
+fermer ce que le dépôt public révèle des machines, et réautoriser le jeton Gmail
+du serveur — qui ont fini par montrer la même chose : *une vérification qui ne
+regarde pas tout ne dit rien, et elle le dit en vert.*
+
+### POURQUOI LE CORRECTIF D'EXPOSITION EST GARÉ, ET NON APPLIQUÉ
+
+La mesure du 10 décembre tient en une phrase : l'adresse du VPS figure en clair
+dans deux scripts suivis par git, son nom d'hôte dans six fichiers, et — en
+cherchant plus large — le plan d'adressage du réseau domestique du porteur de
+projet dans dix-neuf endroits. **Davantage que le serveur lui-même.** Ce n'est
+pas ce qu'on cherchait, et c'est le résultat le plus important de la journée.
+
+L'application du correctif est repoussée **après la soutenance** : remplacer des
+adresses dans des documents et retirer quatre fichiers du suivi, la veille d'une
+présentation, c'est accepter un risque sans contrepartie. Mais un correctif qui
+n'existe que dans un répertoire temporaire n'existe pas : ce répertoire est
+effacé au redémarrage, et un travail perdu passe pour un travail jamais fait.
+
+D'où la branche locale **`correctif/exposition-reseau`**, créée depuis `main` à
+`ae6903a`, commit `3a9062a`, **jamais poussée**. C'est l'endroit durable le
+moins cher qui ne touche pas à `main` : rien n'est publié, rien n'est fusionné,
+et la branche survit à l'effacement du temporaire comme à la fermeture de la
+session. Vérifié après coup : `git diff ae6903a main` vide, les deux fichiers du
+correctif absents de `main`, son `package.json` inchangé.
+
+### CE QUE LE CONTRÔLE REFUSE, ET CE QU'IL S'INTERDIT
+
+`verifier:exposition` interroge `git ls-files`, et non le système de fichiers :
+*ce qui est suivi est exactement ce qui est publié*. Parcourir les répertoires
+ferait entrer `node_modules` et les `.env` locaux, le contrôle crierait sur des
+fichiers que personne ne publie, et on cesserait de le lire.
+
+Deux propriétés comptent plus que le reste, et il ne faut pas les défaire :
+
+- **il n'imprime jamais l'adresse qu'il trouve** — seulement le fichier, la
+  ligne, et la famille avec le dernier octet masqué. Un contrôle destiné à
+  empêcher la publication d'une adresse ne doit pas la recopier dans la sortie
+  d'une campagne, laquelle finit dans un journal d'intégration continue, lui
+  aussi public ;
+- **il ne connaît pas le nom d'hôte**, il le lit dans un fichier non suivi.
+  L'écrire dans le contrôle pour pouvoir le chercher ferait du contrôle la fuite
+  qu'il prétend empêcher. Conséquence assumée : sans ces variables, la passe
+  annonce `NON VERIFIE` et sort en échec, plutôt que de rendre vert sans avoir
+  regardé. C'est la leçon de la campagne du 2 novembre, restée à 2106 sur 2106
+  pendant trois jours de panne.
+
+### IL REGARDAIT TROIS OCCURRENCES SUR VINGT-NEUF
+
+`git ls-files` ne rend que le répertoire courant et ses descendants. Lancé par
+`npm run`, donc depuis `server/`, le contrôle ne voyait ni `docs/`, ni les
+rapports, ni les scripts de la racine — c'est-à-dire précisément les endroits où
+sont vingt-six des vingt-neuf occurrences.
+
+**Et il échouait quand même**, sur les trois qu'il voyait. C'est ce qui rend le
+défaut dangereux : un contrôle muet attire l'attention, un contrôle qui échoue
+sur un sous-ensemble a l'air de fonctionner. Mesuré par mise en défaut
+volontaire, la seule manière honnête de le dire : la ligne de recentrage
+retirée, le même dépôt rend **3 occurrences au lieu de 29**. Le contrôle se
+replace désormais lui-même à la racine par `git rev-parse --show-toplevel`.
+
+C'est, au fond, la même erreur que `DIST` le 10 décembre : un chemin qu'on croit
+être la racine et qui désigne un sous-répertoire ne se signale jamais de
+lui-même. Deux fois en deux jours, sur deux outils différents.
+
+### LE CONTRÔLE S'EST SIGNALÉ LUI-MÊME
+
+À sa première exécution après que son propre fichier a été indexé, le contrôle a
+trouvé **une adresse réelle dans un commentaire** : l'exemple chiffré qui
+illustrait la fonction de masquage. Une adresse du réseau domestique, recopiée
+depuis la mesure, dans le fichier qui explique comment ne pas publier d'adresse.
+
+Personne ne l'avait vue. Ni en l'écrivant, ni en la relisant.
+
+La leçon n'est pas « faire attention ». C'est que **l'exemple illustratif est le
+point d'entrée habituel de ce genre de fuite** : il a l'air inoffensif, personne
+ne le relit, et il échappe à la règle sous prétexte qu'il n'est pas du code. Un
+contrôle qui s'applique à son propre fichier attrape ce cas ; un contrôle qui
+s'exclut du champ qu'il examine ne l'attrape jamais. C'est pourquoi la liste
+d'autorisation est écrite en **préfixes** et non en adresses entières : ainsi le
+fichier n'a pas besoin de s'exclure lui-même.
+
+### LES DEUX DÉCISIONS DU 11 DÉCEMBRE
+
+- **Google et Telegram autorisés nommément**, chacun avec sa raison, parce que
+  leurs plages servent d'origines attendues dans deux suites de tests et ne
+  désignent aucune machine du projet. Autorisés par préfixe, et non en relâchant
+  le motif — ce qui aurait blanchi du même geste toutes les adresses publiques,
+  le VPS compris. Après cette autorisation : **29 occurrences, 4 familles**,
+  contre 35 et 6 avant, soit exactement les six attendues en moins.
+- **Les adresses privées des documents seront remplacées par des marqueurs**
+  lisibles dans la phrase, à l'application. Les documents sont de la prose : un
+  marqueur qui casse la lecture finit par être retiré.
+
+### LA RÉAUTORISATION DU JETON GMAIL, ET CE QUE L'ESSAI A ÉVITÉ
+
+L'application Google du compte support a été publiée « In production » le
+14 décembre. L'enchaînement s'est fait dans la nuit du 14 au 15, en cinq temps
+dont **un seul touche à la production** :
+
+| temps | geste | écrit ? | résultat |
+|---|---|---|---|
+| A | essai de propagation | non | **refus** : `invalid_grant` |
+| B | réémission du jeton | `server/.env` seulement | jeton de 127 signes, portée accordée |
+| A′ | essai de propagation | non | Google accepte, VPS joignable, empreintes différentes |
+| C | propagation réelle | **`api.env` du VPS** | 0 autre ligne modifiée, empreinte conforme |
+| D | sonde `/api/health/envoi` | non | 401 sans clé, 200 avec, `envoi OK` |
+
+Le premier essai a refusé d'aller plus loin au deuxième contrôle : Google
+répondait `Token has been expired or revoked`. Le script **n'a pas ouvert de
+connexion vers le serveur** — il refuse par construction de pousser un jeton
+mort, parce que ce serait remplacer une panne par la même panne, en croyant
+l'avoir réparée.
+
+### LA PREUVE ÉTAIT POSITIVE, ET NON DÉDUITE
+
+Le détail qui ferme la boucle : l'empreinte que la production portait,
+`b37123cd…`, est **exactement celle que Google venait de refuser** au premier
+essai. On n'a donc pas déduit que la production était en panne à partir de son
+silence — on a montré qu'elle portait une valeur refusée, mesurée deux étapes
+plus tôt sur le même poste.
+
+La différence n'est pas de style. L'erreur habituelle, dans ce genre
+d'intervention, est de réparer quelque chose qui n'était pas cassé et de
+déclarer victoire parce que le symptôme a disparu entre-temps.
+
+Après écriture, l'empreinte distante a été **relue sur le serveur** et comparée à
+la locale, plutôt que crue sur le compte rendu du script distant : `0 autre ligne
+modifiée`, conteneur `running` et `healthy`, et `[COURRIEL] Envoi pret (oauth2)`
+dans le journal. La sonde a confirmé depuis l'extérieur : refus à 401 sans clé
+de service, 200 avec, `envoi OK`, `mode oauth2`, `transport smtp`.
+
+### CE QUE LA PUBLICATION CHANGE, ET CE QU'ELLE NE CHANGE PAS
+
+Elle supprime la cause de fond : l'écran de consentement en mode « Test » faisait
+expirer tout jeton de rafraîchissement au bout de **sept jours**, et c'est ce qui
+a cassé l'envoi le 4 décembre, puis de nouveau le 11.
+
+Elle ne supprime pas l'avertissement « Google n'a pas validé cette application »,
+qui reste à franchir par *Paramètres avancés* à chaque réautorisation — aucune
+demande de validation n'a été faite, conformément à la règle du projet. Et elle
+ne réduit pas la portée demandée, qui reste `https://mail.google.com/`,
+c'est-à-dire la boîte entière là où l'envoi seul suffirait : l'étape 6 est
+toujours devant nous.
+
+### UNE FUITE S'EST MONTRÉE PENDANT LA RÉDACTION DE CE RAPPORT
+
+Le masque appliqué à toutes les sorties du serveur couvrait les adresses IP et le
+chemin d'installation — **pas le nom d'hôte**. Il est donc apparu en clair dans
+une sortie, au milieu d'un travail dont le sujet était précisément de ne plus le
+publier. Corrigé dans le masque, et noté ici : un masque est lui aussi une liste,
+donc lui aussi incomplet par défaut. C'est la troisième fois en deux jours que le
+défaut est trouvé par une mesure et non par une relecture.
+
+### ET `sed -i` A CONVERTI TOUT LE JOURNAL EN LF
+
+Pendant la rédaction de cette section, une correction de deux mots a été faite
+par `sed -i` au lieu de l'outil d'insertion. Deux défauts d'un coup, tous deux
+attrapés par les contrôles qui suivent chaque écriture dans ce journal :
+
+- **le fichier entier est passé de CRLF à LF.** `docs/SUIVI.md` est le seul
+  fichier du dépôt en CRLF ; la conversion ne se voit pas à la lecture et aurait
+  rendu un diff de vingt-et-un mille lignes au commit suivant ;
+- **le motif existait deux fois.** « en quatre temps » figurait déjà en section
+  15.x, dans un passage sans aucun rapport, et la substitution l'a touché aussi.
+
+La leçon est la même dans les deux cas, et elle est outillée plutôt que morale :
+**une substitution sans contrôle d'unicité préalable modifie ce qu'elle n'a pas
+lu.** `splice.mjs` existe précisément pour cela — il compte les occurrences de
+l'ancre avant d'écrire, et il épouse la fin de ligne du fichier cible au lieu de
+la lui imposer. Il était là, et je ne l'ai pas utilisé pour « juste deux mots ».
+
+Réparé en repartant de la copie de sécurité prise avant la première écriture.
+C'est à cela qu'elle sert, et c'est pourquoi elle est prise systématiquement
+avant de toucher à ce fichier.
+
+### CE QUI RESTE
+
+- [ ] **Appliquer le correctif d'exposition** après la soutenance : pièces 1 à 3,
+      marqueurs dans les documents, puis brancher `verifier:exposition` sur la
+      campagne. Le détail fichier par fichier est dans
+      `docs/plan-exposition-reseau.md`, sur la branche.
+- [ ] **Réautoriser l'identifiant Gmail de n8n**, qui a son propre jeton, lui
+      aussi expiré : éditeur n8n → Credentials → « Gmail (assistant de
+      messagerie) » → Reconnect. L'URL de rappel doit être déclarée chez Google,
+      sans quoi `redirect_uri_mismatch`.
+- [ ] **Étape 6** : réduire la portée à l'envoi seul, par la réautorisation du
+      jeton serveur et non par la console Google.
+- [ ] **La réécriture de l'histoire publique** reste une décision séparée et non
+      engagée : retirer ces valeurs de l'état présent ne les retire pas des six
+      commits qui les ont introduites depuis le 8 novembre.
