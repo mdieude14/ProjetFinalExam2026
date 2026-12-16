@@ -434,10 +434,18 @@ utilisateurs avec un lien mort**. Trois échecs silencieux, chez l'utilisateur.
    > **ET LA RÈGLE FOURRE-TOUT NE MASQUE PAS LES FICHIERS STATIQUES, SANS RIEN SUPPOSER.**
    > Vercel sert normalement un fichier qui existe avant d'appliquer une réécriture — mais
    > cette précédence n'est pas écrite noir sur blanc dans la documentation, et un cas de
-   > réécriture ignorée à la racine a été rapporté. Plutôt que d'en dépendre, `vercel.json`
-   > déclare **avant** la fourre-tout deux réécritures de `assets/*` et `favicon.svg` **vers
-   > elles-mêmes** : des règles sans effet, dont le seul rôle est d'intercepter le chemin
-   > avant la fourre-tout. Ce sont les deux seuls objets statiques à la racine du build.
+   > réécriture ignorée à la racine a été rapporté. Plutôt que d'en dépendre, la règle
+   > **exclut nommément** les chemins statiques, par une négation en tête de motif :
+   > `assets/`, `icones/` et `manifest.webmanifest`, en plus de `api/` et `socket.io/`.
+   >
+   > **ET TOUTES LES ICÔNES VIVENT DANS `icones/` POUR CETTE RAISON PRÉCISE.** Une icône
+   > posée à la racine du build serait servie en HTML, et le défaut ne se verrait **qu'une
+   > fois déployé** : en développement, Vite sert le fichier directement. Un répertoire,
+   > donc une seule exclusion — qui couvre d'avance les icônes qu'on ajoutera.
+   >
+   > `client/tests/confidentialite.mjs` **lit cette règle dans `vercel.json`** au lieu de la
+   > recopier, et `npm run verifier:icones` vérifie que chaque icône déclarée existe dans le
+   > paquet **et** échappe à la réécriture.
    >
    > *Une configuration qui ne repose sur aucun ordre implicite ne se casse pas le jour où
    > cet ordre change.*

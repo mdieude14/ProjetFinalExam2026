@@ -6,6 +6,7 @@ import messageApi from '@/api/message.api';
 import useSocket from '@/hooks/useSocket';
 import useNotifications from '@/hooks/useNotifications';
 import Avatar from '@/components/ui/Avatar';
+import symboleMarque from '@/assets/marque/rendus/symbole-64.png';
 
 /**
  * Barre de navigation des pages connectees.
@@ -198,8 +199,38 @@ export default function Navbar() {
       {/* ---------- En-tete ---------- */}
       <header className="sticky top-0 z-20 border-b border-ardoise-200 bg-white">
         <div className="mx-auto flex max-w-4xl items-center justify-between gap-4 px-4 py-3">
-          <Link to="/home" className="text-lg font-extrabold tracking-tight text-ardoise-900">
-            Coach<span className="text-marque-500">Connect</span>
+          <Link
+            to="/home"
+            className="flex items-center gap-2 text-lg font-extrabold tracking-tight text-ardoise-900"
+          >
+            {/*
+              LE SYMBOLE SEUL, ET NON LE LOGO COMPLET.
+
+              Le logo complet est carre : le mot est SOUS le symbole. Pose dans
+              une barre haute d'environ 40 px, ce mot tomberait a 8 px et ne
+              serait plus lisible — ce n'est pas un defaut du logo, c'est une
+              inadequation de format.
+
+              ET LE MOT RESTE DU TEXTE, pas une image : il demeure
+              selectionnable, net sur tout ecran quel que soit le zoom, et il
+              prend sa couleur du theme. Une image de mot aurait trois defauts
+              d'un coup, et aucun avantage ici.
+
+              `alt=""` et `aria-hidden` parce que le mot « CoachConnect » suit
+              immediatement : un lecteur d'ecran annoncerait sinon la marque
+              deux fois de suite.
+            */}
+            <img
+              src={symboleMarque}
+              alt=""
+              aria-hidden="true"
+              width="32"
+              height="32"
+              className="h-8 w-8 shrink-0"
+            />
+            <span>
+              Coach<span className="text-marque-500">Connect</span>
+            </span>
           </Link>
 
           {/* Liens horizontaux, masques sous 768 px */}

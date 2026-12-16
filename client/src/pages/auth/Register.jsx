@@ -6,6 +6,7 @@ import Input from '@/components/ui/Input';
 import Button from '@/components/ui/Button';
 import Alert from '@/components/ui/Alert';
 import IndicateurRobustesse from '@/components/ui/IndicateurRobustesse';
+import logoMarque from '@/assets/marque/rendus/logo-256.png';
 
 /**
  * Page d'inscription — /register
@@ -151,8 +152,15 @@ export default function Register() {
     <div className="flex min-h-screen items-center justify-center bg-ardoise-50 px-4 py-10">
       <div className="w-full max-w-lg">
         <div className="mb-8 text-center">
-          <h1 className="text-3xl font-extrabold tracking-tight text-ardoise-900">
-            Coach<span className="text-marque-500">Connect</span>
+          {/* Meme traitement que la page de connexion : voir Login.jsx. */}
+          <h1 className="flex justify-center">
+            <img
+              src={logoMarque}
+              alt="CoachConnect"
+              width="256"
+              height="256"
+              className="h-28 w-auto"
+            />
           </h1>
           <p className="mt-2 text-sm text-ardoise-500">
             Rejoignez la communauté et trouvez votre coach

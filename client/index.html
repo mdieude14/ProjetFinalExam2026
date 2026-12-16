@@ -2,15 +2,74 @@
 <html lang="fr">
   <head>
     <meta charset="UTF-8" />
-    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+
+    <!--
+      ICONES — produites par `npm run generer:icones` a partir des deux sources
+      de src/assets/marque/. Ne pas les editer a la main : elles seraient
+      ecrasees a la prochaine generation.
+
+      ELLES VIVENT TOUTES DANS /icones/, ET CE N'EST PAS UN DETAIL DE RANGEMENT.
+      vercel.json reecrit tout vers index.html sauf une liste de chemins. Un
+      fichier pose a la racine du site serait donc servi en HTML, et le defaut
+      ne se verrait QU'UNE FOIS DEPLOYE : en developpement, Vite sert le fichier
+      directement. Un seul repertoire = une seule exclusion a tenir a jour.
+    -->
+    <link rel="icon" type="image/png" sizes="32x32" href="/icones/favicon-32.png" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/icones/apple-touch-icon-180.png" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+
     <meta
       name="description"
       content="CoachConnect — le reseau social qui relie les sportifs aux coachs certifies de leur ville."
     />
-    <!-- Couleur de la barre d'adresse sur mobile -->
-    <meta name="theme-color" content="#f97316" />
+    <!-- Couleur de la barre d'adresse sur mobile — l'orange de la charte -->
+    <meta name="theme-color" content="#FA6626" />
     <title>CoachConnect</title>
+
+    <!--
+      PARTAGE SUR LES RESEAUX SOCIAUX ET LES MESSAGERIES.
+
+      LES URL SONT ABSOLUES PARCE QUE LA SPECIFICATION L'EXIGE : le robot qui
+      recupere l'apercu ne lit que ces balises, sans contexte de page, et une
+      adresse relative lui est inutilisable. Le domaine est donc ecrit ici.
+
+      SI LE DOMAINE CHANGE, TROIS LIGNES SONT A REPRENDRE ICI (og:url,
+      og:image, twitter:image) — et aussi les reglages d'exploitation qui
+      portent la meme valeur : l'origine autorisee du widget de support, et le
+      lien du back-office dans les annonces d'escalade.
+
+      ET CE COMMENTAIRE EST SERVI AU PUBLIC, comme tout le fichier : il ne doit
+      nommer aucun composant interne. La suite `test:confidentialite` le
+      verifie, et elle a deja refuse une premiere redaction de ces lignes.
+    -->
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="CoachConnect" />
+    <meta property="og:locale" content="fr_FR" />
+    <meta property="og:title" content="CoachConnect" />
+    <meta
+      property="og:description"
+      content="Le reseau social qui relie les sportifs aux coachs certifies de leur ville."
+    />
+    <meta property="og:url" content="https://coachconnect-sport.vercel.app/" />
+    <meta
+      property="og:image"
+      content="https://coachconnect-sport.vercel.app/icones/og-1200x630.png"
+    />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="Logo CoachConnect" />
+
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="CoachConnect" />
+    <meta
+      name="twitter:description"
+      content="Le reseau social qui relie les sportifs aux coachs certifies de leur ville."
+    />
+    <meta
+      name="twitter:image"
+      content="https://coachconnect-sport.vercel.app/icones/og-1200x630.png"
+    />
   </head>
   <body>
     <div id="root"></div>

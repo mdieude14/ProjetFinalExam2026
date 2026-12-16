@@ -44,9 +44,9 @@
  * ---------------------------------------------------------------------------
  *
  * Trois raisons :
- *   - il reproduit la RÈGLE DE RÉÉCRITURE de `vercel.json` (tout vers
- *     index.html sauf /assets/, /api/, /socket.io/, favicon), donc il éprouve
- *     la production et pas seulement le serveur de développement ;
+ *   - il reproduit la RÈGLE DE RÉÉCRITURE de `vercel.json` — qu'il LIT dans ce
+ *     fichier plutôt que de la recopier —, donc il éprouve la production et
+ *     pas seulement le serveur de développement ;
  *   - il écoute sur 127.0.0.1, alors que Vite n'écoute qu'en IPv6 sur ce
  *     poste — leçon déjà payée ;
  *   - il n'a besoin ni de l'API, ni de Mongo : la page n'appelle aucun
@@ -125,10 +125,35 @@ const TYPES = {
   '.png': 'image/png',
   '.webp': 'image/webp',
   '.woff2': 'font/woff2',
+  '.webmanifest': 'application/manifest+json',
 };
 
+/*
+ * LA REGLE DE REECRITURE EST LUE DANS `vercel.json`, PAS RECOPIEE ICI.
+ *
+ * Elle l'etait, et les deux ont diverge le jour ou une famille de fichiers a
+ * ete ajoutee a l'exclusion : le test continuait d'eprouver une regle qui
+ * n'existait plus, donc il validait une configuration qu'il ne lisait plus.
+ * Un double d'une valeur de configuration finit toujours par mentir ; la seule
+ * question est quand.
+ *
+ * Le motif de Vercel est une negation en tete de chemin — `/((?!a|b|c).*)` —
+ * donc ce qui est EXCLU de la reecriture est exactement ce que la parenthese
+ * negative enumere. On extrait cette enumeration, et on la rejoue telle quelle.
+ */
+const REECRITURE = JSON.parse(await readFile(new URL('../vercel.json', import.meta.url), 'utf8'))
+  .rewrites.find((r) => r.destination === '/index.html');
+
+const enumeration = REECRITURE?.source?.match(/\(\?!([^)]+)\)/)?.[1];
+if (!enumeration) {
+  console.error('\n\u001b[31mARRET\u001b[0m  la regle de reecriture de vercel.json n a pas ete reconnue.');
+  console.error('       Sans elle, ce serveur de test ne reproduit plus la production,');
+  console.error('       et tout controle d absence passerait au vert pour une mauvaise raison.\n');
+  process.exit(1);
+}
+
 /** Reproduit `rewrites` de vercel.json : tout vers index.html, sauf ceci. */
-const HORS_REECRITURE = /^\/(api\/|socket\.io\/|assets\/|favicon\.svg)/;
+const HORS_REECRITURE = new RegExp('^/(' + enumeration + ')');
 
 async function demarrerServeur() {
   try {

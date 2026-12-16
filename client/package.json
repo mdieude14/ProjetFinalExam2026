@@ -24,6 +24,8 @@
     "test:moderation": "node tests/moderation.mjs",
     "test:cadratins": "node tests/cadratins.mjs",
     "auditer:attentes": "node scripts/auditer-attentes.mjs",
+    "generer:icones": "node scripts/generer-icones.mjs",
+    "verifier:icones": "node scripts/verifier-icones.mjs",
     "test:support": "node tests/support.mjs",
     "test:carrousel": "node tests/carrousel.mjs",
     "test:confidentialite": "node tests/confidentialite.mjs",

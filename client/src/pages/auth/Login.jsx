@@ -5,6 +5,7 @@ import { traiterErreurApi } from '@/utils/erreurs';
 import Input from '@/components/ui/Input';
 import Button from '@/components/ui/Button';
 import Alert from '@/components/ui/Alert';
+import logoMarque from '@/assets/marque/rendus/logo-256.png';
 
 /**
  * Page de connexion — /login
@@ -63,8 +64,30 @@ export default function Login() {
       <div className="w-full max-w-md">
         {/* En-tete */}
         <div className="mb-8 text-center">
-          <h1 className="text-3xl font-extrabold tracking-tight text-ardoise-900">
-            Coach<span className="text-marque-500">Connect</span>
+          {/*
+            ICI LE LOGO COMPLET, parce que la place ne manque pas : c'est le
+            seul endroit de l'application ou la marque dispose d'une page
+            entiere, et le format carre du logo y est a son avantage.
+
+            L'IMAGE EST DANS LE `h1`, ET SON `alt` EST LE NOM DE LA MARQUE.
+            Le titre de niveau 1 garde ainsi son nom accessible : un lecteur
+            d'ecran annonce « titre niveau 1, CoachConnect », exactement comme
+            avec le texte qui etait la avant. Remplacer un titre par une image
+            sans `alt` aurait supprime le titre de la page pour une partie des
+            visiteurs — et pour les moteurs de recherche.
+
+            `width` et `height` portent les dimensions REELLES du fichier :
+            le navigateur reserve la place avant d'avoir telecharge l'image,
+            et le formulaire ne sursaute pas a l'affichage.
+          */}
+          <h1 className="flex justify-center">
+            <img
+              src={logoMarque}
+              alt="CoachConnect"
+              width="256"
+              height="256"
+              className="h-28 w-auto"
+            />
           </h1>
           <p className="mt-2 text-sm text-ardoise-500">
             Retrouvez votre communauté sportive
