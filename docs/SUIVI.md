@@ -21574,3 +21574,123 @@ production, et rien dans la bascule n'a demandé « et les tests qui s'appuient
 dessus ? ». Le `--prerequis` du lanceur sait déjà lire l'état des conteneurs ;
 c'est là que la distinction entre « échoué » et « non applicable » doit se
 prendre.
+
+---
+
+## 16.25 — Le paiement joué par l'API, et le captcha qui a tranché le débat  `LIVRÉ ET TESTÉ`
+
+La suite `client/test:paiement` ne remplissait plus rien depuis le 2 décembre :
+le formulaire de carte de Stripe lui échappait, et **31 vérifications de notre
+code** disparaissaient d'un total qui restait vert. Elles sont revenues. La
+suite rend aujourd'hui **57 vérifications sur 57**.
+
+### CE QU'IL A FALLU MESURER AVANT DE DÉCIDER
+
+Trois sessions Checkout de test ont été ouvertes le 16 décembre, sans qu'un
+seul champ soit rempli ni qu'une seule soumission parte. Le relevé :
+
+- le document principal ne contient **plus aucun champ ni bouton** — zéro
+  `input`, zéro `button`, et sept iframes ;
+- le formulaire vit dans `js.stripe.com/v3/elements-inner-habanero-…`,
+  c'est-à-dire le Payment Element, dont l'empreinte d'URL change à chaque
+  livraison de Stripe ;
+- tous les identifiants ont changé : `#cardNumber` est devenu
+  `#payment-numberInput`, tandis que `#billingPostalCode` et `#billingLocality`
+  n'existent plus du tout ;
+- Link s'intercale avant la carte, avec un champ courriel dont le comportement
+  dépend de l'état d'un service tiers ;
+- **quatre des sept iframes relèvent de hCaptcha.**
+
+Le dernier point a tranché seul. Réparer les sélecteurs restait faisable — ils
+ont été relevés, ils sont dans ce document — mais **Stripe s'est outillé pour
+contester une soumission automatisée**. Un test qui remplit et soumet ce
+formulaire travaille désormais contre un dispositif conçu pour l'arrêter.
+
+> ON NE TESTE PAS L'INTERFACE DE STRIPE. ON TESTE NOTRE CODE.
+
+### CE QUI RESTE RÉEL, ET POURQUOI CE N'EST PAS UN CONTOURNEMENT
+
+L'objection mérite d'être traitée de front : jouer le paiement par l'API,
+est-ce encore tester ? Trois choses restent réelles, et ce sont les trois qui
+portent la preuve.
+
+1. **L'abonnement existe vraiment chez Stripe.** Il est créé par l'API en mode
+   test, sur le prix défini par le coach, avec la même commission et la même
+   destination de virement qu'une session Checkout aurait posées. Le
+   gestionnaire appelle `stripe.subscriptions.retrieve()` : un abonnement
+   inventé ferait échouer cet appel, et rien ne serait créé.
+2. **La signature est authentique.** Elle est produite par
+   `generateTestHeaderString()`, l'outil du SDK Stripe, et vérifiée par
+   `constructEvent()` côté serveur. Aucun contrôle n'est désarmé.
+3. **Le chemin de code est le même.** L'événement entre par la vraie route,
+   franchit la vraie garde d'idempotence, traverse le vrai gestionnaire.
+
+Ce qui n'est plus joué, et il faut le dire franchement : la frappe des seize
+chiffres dans le formulaire de Stripe. C'est la part du parcours qui appartient
+à Stripe, et qu'un captcha interdit désormais d'automatiser.
+
+### LA MISE EN DÉFAUT L'A PROUVÉ, ET A CORRIGÉ MA PREMIÈRE TENTATIVE
+
+Signature altérée d'un seul caractère : **17 vérifications tombent**, la suite
+s'interrompt, code de sortie 1. Les 31 vérifications dépendent donc réellement
+de l'événement signé.
+
+La première tentative de mise en défaut, elle, était **partielle** — et c'est
+instructif. Elle n'altérait que le premier envoi ; le rejeu d'idempotence, qui
+renvoie délibérément le même corps, partait avec sa signature intacte et créait
+l'abonnement. Trois vérifications tombaient seulement, et le journal de l'API
+montrait une signature refusée **suivie** d'un abonnement créé — de quoi
+soupçonner une faille qui n'existait pas.
+
+  UNE MISE EN DÉFAUT QUI NE FERME PAS TOUTES LES PORTES ACCUSE LE MAUVAIS
+  COUPABLE. Ce n'est pas le code qui mentait, c'est la mise en défaut qui
+  était incomplète. Mesurer le delta du journal, plutôt que de lire sa fin,
+  a suffi à le montrer.
+
+### UN SECOND PRÉREQUIS DEVENU FAUX, DÉCLASSÉ LE JOUR MÊME
+
+`stripe listen` était **exigé** par la suite, qui refusait de démarrer sans lui.
+C'était juste tant que l'abonnement naissait d'un paiement joué au navigateur.
+La suite signant désormais son propre événement, le relais n'est plus sur le
+chemin critique : le prérequis est passé en information. C'est le deuxième
+prérequis périmé trouvé en deux jours, après celui du back-office du support
+consigné en 16.24.
+
+### UN DÉFAUT DE MON CODE, TROUVÉ PAR LA SUITE ELLE-MÊME
+
+`pm_card_visa` est un **jeton partagé**, pas un identifiant. L'attacher à un
+client en crée une copie avec un identifiant neuf ; réutiliser le jeton pour
+désigner le moyen de paiement par défaut échoue. La suite l'a signalé au
+premier lancement, en nommant la cause.
+
+### GARDE-FOUS POSÉS
+
+- [x] **La clé doit commencer par `sk_test_`**, vérifié avant le premier appel
+      — et non à la première erreur, car une clé de production n'en
+      provoquerait aucune. La valeur n'est jamais affichée.
+- [x] **Nettoyage chez Stripe** : l'abonnement est résilié immédiatement et le
+      client supprimé. Notre API, elle, résilie en fin de période — c'est le
+      bon comportement en production, mais il laisserait un abonné fantôme de
+      plus à chaque passage. Un balayage par métadonnée retire en outre les
+      restes des exécutions interrompues.
+
+### CONTRÔLE MANUEL AVANT CHAQUE MISE EN PRODUCTION
+
+Ce qui n'est plus couvert automatiquement : **le bouton « S'abonner »
+mène-t-il à une page de paiement réellement utilisable ?** Le navigateur
+prouve que la page s'ouvre, qu'elle vient de `checkout.stripe.com`, qu'elle
+affiche le badge « Environnement de test » et notre tarif. Il ne prouve plus
+qu'un paiement aboutit.
+
+À jouer à la main avant chaque mise en production, en moins de deux minutes :
+
+- [ ] ouvrir une fiche de coach premium et cliquer sur **S'abonner** ;
+- [ ] vérifier le badge **« Environnement de test »** et le tarif affiché ;
+- [ ] payer avec **4242 4242 4242 4242**, date `12/34`, CVC `123` ;
+- [ ] vérifier la **redirection vers le site** ;
+- [ ] vérifier que le **contenu premium est déverrouillé** ;
+- [ ] noter le résultat et la date ci-dessous.
+
+| Date | Résultat | Par |
+|---|---|---|
+| — | *(premier contrôle à venir)* | — |
